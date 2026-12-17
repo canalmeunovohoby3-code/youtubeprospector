@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { Flame, Radar, RefreshCw, Search } from 'lucide-react'
+import { MarketMapView } from '@/components/radar/MarketMapView'
 import { RadarResultView } from '@/components/radar/RadarResultView'
 import { Alert } from '@/components/ui/Alert'
 import { Badge } from '@/components/ui/Badge'
@@ -13,7 +15,8 @@ import { useAuth } from '@/hooks/useAuth'
 import { useQuery } from '@/hooks/useQuery'
 import { researchKindMeta, researchStatusMeta } from '@/lib/labels'
 import { cn, formatDateTime, getErrorMessage } from '@/lib/utils'
-import { runMarketRadar } from '@/services/integrations/marketRadar'
+import { mapChannelMarket, runMarketRadar } from '@/services/integrations/marketRadar'
+import { listChannelsLite, type ChannelLite } from '@/services/supabase/channels'
 import { listResearchRuns } from '@/services/supabase/research'
 import type { ResearchRun } from '@/types/domain'
 import type { RadarKind } from '@/types/radar'
@@ -25,15 +28,22 @@ type KindFilter =
   | 'outlier_scan'
   | 'opportunity_scan'
   | 'competitor_scan'
+  | 'channel_map'
 
 const kindFilters: { value: KindFilter; label: string }[] = [
   { value: 'all', label: 'Todas' },
+  { value: 'channel_map', label: 'Mapa de mercado' },
   { value: 'niche_scan', label: 'Nichos e subnichos' },
   { value: 'keyword_scan', label: 'Palavras-chave' },
   { value: 'outlier_scan', label: 'Vídeos fora da curva' },
   { value: 'opportunity_scan', label: 'Oportunidades' },
   { value: 'competitor_scan', label: 'Concorrentes' },
 ]
+
+type ResearchData = {
+  runs: ResearchRun[]
+  channels: ChannelLite[]
+}
 
 const researchKindOptions: { value: RadarKind; label: string }[] = [
   { value: 'niche_scan', label: 'Nichos e subnichos' },
@@ -47,8 +57,15 @@ const EMPTY_RUNS: ResearchRun[] = []
 export function ResearchSection() {
   const { previewMode } = useAuth()
   const toast = useToast()
-  const { data, loading, error, reload } = useQuery<ResearchRun[]>(
-    () => (previewMode ? Promise.resolve([]) : listResearchRuns()),
+  const { data, loading, error, reload } = useQuery<ResearchData>(
+    async () => {
+      if (previewMode) return { runs: [], channels: [] }
+      const [runs, channels] = await Promise.all([
+        listResearchRuns(),
+        listChannelsLite(),
+      ])
+      return { runs, channels }
+    },
     [previewMode],
   )
   const [filter, setFilter] = useState<KindFilter>('all')
@@ -57,14 +74,25 @@ export function ResearchSection() {
   const [running, setRunning] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [mapChannelId, setMapChannelId] = useState('')
+  const [mapping, setMapping] = useState(false)
+  const [mapError, setMapError] = useState<string | null>(null)
 
-  const runs = data ?? EMPTY_RUNS
+  const runs = data?.runs ?? EMPTY_RUNS
+  const channels = data?.channels ?? []
 
   useEffect(() => {
     if (!selectedId && runs.length > 0) {
       setSelectedId(runs[0].id)
     }
   }, [runs, selectedId])
+
+  useEffect(() => {
+    if (!mapChannelId && channels.length > 0) {
+      const preferred = channels.find((channel) => channel.is_owned) ?? channels[0]
+      setMapChannelId(preferred.id)
+    }
+  }, [channels, mapChannelId])
 
   const counts: Record<KindFilter, number> = {
     all: runs.length,
@@ -73,12 +101,40 @@ export function ResearchSection() {
     outlier_scan: 0,
     opportunity_scan: 0,
     competitor_scan: 0,
+    channel_map: 0,
   }
   for (const run of runs) {
     if (run.kind in counts) counts[run.kind as KindFilter] += 1
   }
   const filtered = filter === 'all' ? runs : runs.filter((run) => run.kind === filter)
   const selectedRun = runs.find((run) => run.id === selectedId) ?? runs[0] ?? null
+
+  const handleMapChannel = async () => {
+    if (!mapChannelId) {
+      setMapError('Selecione um canal cadastrado para gerar o mapa de mercado.')
+      return
+    }
+    setMapping(true)
+    setMapError(null)
+    try {
+      const { run } = await mapChannelMarket(mapChannelId)
+      setSelectedId(run.id)
+      setFilter('all')
+      toast({
+        tone: 'success',
+        title: 'Mapa de mercado gerado',
+        description: run.summary ? run.summary.slice(0, 160) : 'Canais semelhantes e oportunidades identificados.',
+      })
+      reload()
+    } catch (mapFailure) {
+      const message = getErrorMessage(mapFailure)
+      setMapError(message)
+      toast({ tone: 'error', title: 'Não foi possível gerar o mapa de mercado', description: message })
+      reload()
+    } finally {
+      setMapping(false)
+    }
+  }
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -111,6 +167,86 @@ export function ResearchSection() {
 
   return (
     <div className="space-y-5">
+      <Card>
+        <div className="space-y-4 p-5">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-brand-400/20 bg-brand-500/10 text-brand-300">
+              <Radar className="h-[18px] w-[18px]" aria-hidden />
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-display text-[15px] font-semibold text-ink">
+                Mapa de mercado automático do canal
+              </h2>
+              <p className="mt-1 text-[13px] leading-relaxed text-muted">
+                Selecione um canal cadastrado: o Radar analisa descrição, nicho, configurações e os
+                vídeos reais do canal, identifica o segmento editorial, descobre canais semelhantes
+                na YouTube Data API, seleciona os vídeos mais interessantes e aponta oportunidades
+                com evidências reais.
+              </p>
+            </div>
+          </div>
+
+          {channels.length === 0 && !loading ? (
+            <p className="rounded-xl border border-dashed border-line px-4 py-5 text-center text-[13px] leading-relaxed text-muted">
+              Nenhum canal cadastrado ainda.{' '}
+              <Link to="/canais" className="font-medium text-brand-300 hover:text-brand-200">
+                Cadastre um canal em Meus Canais
+              </Link>{' '}
+              para gerar o mapa do mercado dele.
+            </p>
+          ) : (
+            <div className="grid gap-3 lg:grid-cols-[1fr_auto] lg:items-end">
+              <Field label="Canal a analisar" htmlFor="radar-map-channel">
+                <Select
+                  id="radar-map-channel"
+                  value={mapChannelId}
+                  onChange={(event) => setMapChannelId(event.target.value)}
+                  disabled={previewMode || mapping || loading}
+                >
+                  <option value="">Selecione um canal…</option>
+                  {channels.map((channel) => (
+                    <option key={channel.id} value={channel.id}>
+                      {channel.title} {channel.is_owned ? '(meu canal)' : '(concorrente)'}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Button
+                onClick={() => void handleMapChannel()}
+                loading={mapping}
+                disabled={previewMode || mapping || running || !mapChannelId}
+                title={previewMode ? 'Disponível com sessão autenticada' : undefined}
+              >
+                {!mapping ? <Radar className="h-4 w-4" aria-hidden /> : null}
+                Mapear mercado do canal
+              </Button>
+            </div>
+          )}
+
+          {mapping ? (
+            <div className="flex items-start gap-2.5 rounded-xl border border-brand-400/20 bg-brand-500/[0.06] px-3.5 py-3 text-xs leading-relaxed text-ink-soft">
+              <Spinner className="mt-0.5 shrink-0" />
+              <span>
+                Coletando dados reais do canal, classificando o segmento, buscando canais semelhantes
+                na YouTube Data API e analisando vídeos e oportunidades com DeepSeek. Aguarde…
+              </span>
+            </div>
+          ) : null}
+
+          {mapError ? (
+            <Alert tone="danger" title="Não foi possível gerar o mapa de mercado">
+              {mapError}
+            </Alert>
+          ) : null}
+
+          <p className="text-[11px] leading-relaxed text-faint">
+            Dados públicos reais da YouTube Data API v3 + interpretação DeepSeek (sem métricas
+            estimadas) e aproveitamento dos snapshots/concorrentes já salvos. Resultados ficam salvos
+            no histórico e disponíveis como contexto no Laboratório de Ideias.
+          </p>
+        </div>
+      </Card>
+
       <Card>
         <form onSubmit={handleSubmit} className="space-y-4 p-5" noValidate>
           <div className="flex items-start gap-3">
@@ -296,7 +432,13 @@ export function ResearchSection() {
         </div>
       )}
 
-      {selectedRun ? <RadarResultView run={selectedRun} /> : null}
+      {selectedRun ? (
+        selectedRun.kind === 'channel_map' ? (
+          <MarketMapView run={selectedRun} />
+        ) : (
+          <RadarResultView run={selectedRun} />
+        )
+      ) : null}
     </div>
   )
 }

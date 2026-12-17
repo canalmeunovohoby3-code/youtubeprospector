@@ -1,0 +1,319 @@
+import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2'
+import { requireUser } from '../_shared/auth.ts'
+import {
+  errorResponse,
+  handleOptions,
+  HttpError,
+  jsonResponse,
+  methodNotAllowed,
+  readJsonBody,
+  sanitizeErrorMessage,
+} from '../_shared/http.ts'
+import {
+  MAP_CRITERIA,
+  classifyChannelSegment,
+  discoverCandidates,
+  fetchSelectedChannel,
+  resolveYoutubeChannelId,
+  sanitizeJsonSafe,
+  selectAndAnalyzeMarket,
+  type MarketMapAnalysis,
+} from '../_shared/marketMap.ts'
+import { logOperation } from '../_shared/operationLog.ts'
+
+function mapSnapshotVideo(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const video = value as Record<string, unknown>
+  if (typeof video.video_id !== 'string' || typeof video.title !== 'string') return null
+  return {
+    video_id: video.video_id,
+    title: video.title,
+    url: typeof video.url === 'string' ? video.url : `https://www.youtube.com/watch?v=${video.video_id}`,
+    channel_id: typeof video.channel_id === 'string' ? video.channel_id : '',
+    channel_title: typeof video.channel_title === 'string' ? video.channel_title : '',
+    published_at: typeof video.published_at === 'string' ? video.published_at : null,
+    thumbnail_url: typeof video.thumbnail_url === 'string' ? video.thumbnail_url : null,
+    view_count: typeof video.view_count === 'number' ? video.view_count : null,
+    like_count: typeof video.like_count === 'number' ? video.like_count : null,
+    comment_count: typeof video.comment_count === 'number' ? video.comment_count : null,
+    duration_seconds: typeof video.duration_seconds === 'number' ? video.duration_seconds : null,
+    description: typeof video.description === 'string' ? video.description : null,
+    tags: Array.isArray(video.tags) ? video.tags : [],
+    source: 'saved_snapshot',
+  }
+}
+
+Deno.serve(async (req) => {
+  const preflight = handleOptions(req)
+  if (preflight) return preflight
+  if (req.method !== 'POST') return methodNotAllowed()
+
+  let userId: string | null = null
+  let client: SupabaseClient | null = null
+  let runId: string | null = null
+
+  try {
+    const auth = await requireUser(req)
+    userId = auth.user.id
+    client = auth.client
+    const body = await readJsonBody(req)
+    const channelId = typeof body.channel_id === 'string' ? body.channel_id.trim() : ''
+    if (!channelId) throw new HttpError('Informe o channel_id do canal a ser analisado.', 400)
+
+    const { data: channel, error: channelError } = await auth.client
+      .from('channels')
+      .select('*')
+      .eq('id', channelId)
+      .maybeSingle()
+    if (channelError) throw new HttpError('Não foi possível carregar o canal.', 500)
+    if (!channel) throw new HttpError('Canal não encontrado.', 404)
+
+    const { data: settings } = await auth.client
+      .from('channel_settings')
+      .select('*')
+      .eq('channel_id', channelId)
+      .maybeSingle()
+
+    // Reaproveita vídeos reais do último snapshot do canal (se existirem)
+    let snapshotVideos: Record<string, unknown>[] = []
+    const { data: monitor } = await auth.client
+      .from('channel_monitors')
+      .select('id')
+      .eq('channel_id', channelId)
+      .maybeSingle()
+    if (monitor?.id) {
+      const { data: snapshot } = await auth.client
+        .from('channel_snapshots')
+        .select('raw_data')
+        .eq('monitor_id', monitor.id)
+        .order('captured_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      const raw = snapshot?.raw_data
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        const videos = (raw as Record<string, unknown>).videos
+        if (Array.isArray(videos)) {
+          snapshotVideos = videos
+            .map(mapSnapshotVideo)
+            .filter((video): video is Record<string, unknown> => video !== null)
+        }
+      }
+    }
+
+    // Concorrentes já cadastrados pelo usuário entram como candidatos conhecidos
+    const { data: knownCompetitors } = await auth.client
+      .from('channels')
+      .select('youtube_channel_id')
+      .eq('is_owned', false)
+      .not('youtube_channel_id', 'is', null)
+      .limit(10)
+    const knownCompetitorIds = Array.from(
+      new Set(
+        (knownCompetitors ?? [])
+          .map((item) => item.youtube_channel_id)
+          .filter((id): id is string => typeof id === 'string' && id.length > 0),
+      ),
+    )
+
+    const now = new Date().toISOString()
+    const { data: created, error: insertError } = await auth.client
+      .from('research_runs')
+      .insert({
+        user_id: auth.user.id,
+        channel_id: channelId,
+        kind: 'channel_map',
+        query: `Mapa de mercado: ${channel.title}`,
+        parameters: {
+          action: 'channel_market_map',
+          criteria: MAP_CRITERIA,
+          sources: ['youtube_data_api_v3', 'deepseek', 'snapshots', 'known_competitors'],
+        },
+        status: 'running',
+        started_at: now,
+      })
+      .select('*')
+      .single()
+    if (insertError || !created) {
+      throw new HttpError('Não foi possível registrar o mapa de mercado no histórico.', 500)
+    }
+    runId = created.id as string
+
+    // 1. Dados reais do canal selecionado
+    const youtubeChannelId = await resolveYoutubeChannelId(channel)
+    const selectedChannel = await fetchSelectedChannel(youtubeChannelId, snapshotVideos)
+
+    // 2. Classificação editorial do segmento (DeepSeek sobre dados reais)
+    const classified = await classifyChannelSegment({
+      channel: selectedChannel,
+      channelRow: channel,
+      settings: settings ?? null,
+      videos: selectedChannel.videos,
+    })
+    const segment = classified.segment
+
+    // 3. Descoberta de canais semelhantes via YouTube Data API
+    const discovery = await discoverCandidates({
+      segment,
+      selectedYoutubeId: selectedChannel.youtube_channel_id,
+      knownCompetitorIds,
+    })
+    const warnings = [...selectedChannel.warnings, ...discovery.warnings]
+
+    // 4. Seleção inteligente + análise de oportunidades (DeepSeek sobre dados reais)
+    let analysis: MarketMapAnalysis = {
+      channels: [],
+      videos: [],
+      themes: [],
+      formats_with_potential: [],
+      small_channels_with_results: [],
+      underexplored_topics: [],
+      opportunities: [],
+      risks: [],
+      next_data_to_collect: [],
+    }
+    let analysisCompat: Record<string, unknown> | null = null
+    let selectionModel: string | null = null
+    let selectionUsage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | null = null
+
+    if (discovery.candidates.length > 0) {
+      const selected = await selectAndAnalyzeMarket({
+        selectedChannel,
+        segment,
+        candidates: discovery.candidates,
+        criteria: MAP_CRITERIA,
+      })
+      analysis = selected.analysis
+      analysisCompat = selected.analysis_compat
+      selectionModel = selected.model
+      selectionUsage = selected.usage
+    } else {
+      warnings.push(
+        'Nenhum canal semelhante foi encontrado nas buscas da YouTube Data API para este segmento.',
+      )
+      analysisCompat = {
+        summary:
+          segment.editorial_summary ||
+          `Segmento identificado: ${segment.main_segment}. Nenhum canal semelhante foi encontrado nas buscas realizadas.`,
+        themes: [],
+        keywords: [],
+        opportunities: [],
+        risks: ['Nenhum canal candidato encontrado para validar oportunidades.'],
+        next_data_to_collect: [
+          'Tentar consultas de segmento mais amplas ou cadastrar concorrentes conhecidos para o Radar aproveitar.',
+        ],
+      }
+    }
+
+    const summary =
+      segment.editorial_summary ||
+      `Mapa de mercado de ${selectedChannel.title}: segmento "${segment.main_segment}", ${analysis.channels.length} canal(is) semelhante(s) e ${analysis.videos.length} vídeo(s) relevante(s).`
+
+    const inputTokens =
+      (classified.usage?.prompt_tokens ?? 0) + (selectionUsage?.prompt_tokens ?? 0)
+    const outputTokens =
+      (classified.usage?.completion_tokens ?? 0) + (selectionUsage?.completion_tokens ?? 0)
+
+    const resultPayload = sanitizeJsonSafe({
+      map_kind: 'channel_market_map',
+      channel: {
+        youtube_channel_id: selectedChannel.youtube_channel_id,
+        db_channel_id: channelId,
+        title: selectedChannel.title,
+        handle: selectedChannel.handle,
+        url: selectedChannel.url,
+        description: selectedChannel.description,
+        thumbnail_url: selectedChannel.thumbnail_url,
+        country: selectedChannel.country,
+        subscriber_count: selectedChannel.subscriber_count,
+        hidden_subscriber_count: selectedChannel.hidden_subscriber_count,
+        video_count: selectedChannel.video_count,
+        view_count: selectedChannel.view_count,
+        is_owned: channel.is_owned === true,
+      },
+      segment,
+      criteria: MAP_CRITERIA,
+      channels: analysis.channels,
+      videos: analysis.videos,
+      themes: analysis.themes,
+      formats_with_potential: analysis.formats_with_potential,
+      small_channels_with_results: analysis.small_channels_with_results,
+      underexplored_topics: analysis.underexplored_topics,
+      opportunities: analysis.opportunities,
+      risks: analysis.risks,
+      next_data_to_collect: analysis.next_data_to_collect,
+      analysis: analysisCompat,
+      warnings,
+      sources_summary: {
+        ...discovery.stats,
+        selected_channel_videos: selectedChannel.videos.length,
+        selected_channel_snapshot_fallback: selectedChannel.used_snapshot_fallback,
+        known_competitors_considered: knownCompetitorIds.length,
+        deepseek_model: selectionModel ?? classified.model,
+      },
+      generated_at: new Date().toISOString(),
+    }) as Record<string, unknown>
+
+    const { data: updated, error: updateError } = await auth.client
+      .from('research_runs')
+      .update({
+        status: 'completed',
+        summary: summary.slice(0, 4000),
+        result: resultPayload,
+        model: selectionModel ?? classified.model,
+        input_tokens: inputTokens || null,
+        output_tokens: outputTokens || null,
+        completed_at: new Date().toISOString(),
+        error_message: null,
+      })
+      .eq('id', created.id)
+      .select('*')
+      .single()
+    if (updateError || !updated) {
+      console.error('market-map: falha ao salvar resultado', updateError?.message)
+      throw new HttpError('Não foi possível salvar o mapa de mercado no histórico.', 500)
+    }
+
+    await logOperation(auth.client, {
+      userId: auth.user.id,
+      action: 'market_map.completed',
+      entityType: 'research_run',
+      entityId: runId,
+      status: 'success',
+      detail: {
+        channel_id: channelId,
+        segment: segment.main_segment,
+        channels: analysis.channels.length,
+        videos: analysis.videos.length,
+        opportunities: analysis.opportunities.length,
+        warnings: warnings.length,
+      },
+    })
+
+    return jsonResponse({ run: updated })
+  } catch (error) {
+    const message = error instanceof HttpError ? error.message : sanitizeErrorMessage(error)
+    if (client && userId && runId) {
+      await client
+        .from('research_runs')
+        .update({
+          status: 'failed',
+          error_message: message.slice(0, 1000),
+          completed_at: new Date().toISOString(),
+        })
+        .eq('id', runId)
+      await logOperation(client, {
+        userId,
+        action: 'market_map.failed',
+        entityType: 'research_run',
+        entityId: runId,
+        status: 'error',
+        detail: { error: message.slice(0, 300) },
+      })
+    }
+    if (error instanceof HttpError) {
+      return errorResponse(error.message, error.status, error.details)
+    }
+    console.error('market-map: erro inesperado', message)
+    return errorResponse('Erro interno ao gerar o mapa de mercado do canal.', 500)
+  }
+})

@@ -58,6 +58,7 @@ export const researchKindMeta: Record<string, Meta> = {
   outlier_scan: { label: 'Vídeos fora da curva', tone: 'warning' },
   opportunity_scan: { label: 'Oportunidades', tone: 'success' },
   competitor_scan: { label: 'Concorrência', tone: 'neutral' },
+  channel_map: { label: 'Mapa de mercado', tone: 'brand' },
 }
 
 export const auditStatusMeta: Record<Audit['status'], Meta> = {

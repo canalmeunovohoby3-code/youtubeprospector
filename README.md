@@ -15,7 +15,7 @@ conteúdo completos, prontos para produção.
 | Menu | Abas / conteúdo |
 | --- | --- |
 | **Dashboard** | Visão geral, indicadores reais, atividade e checklist de configuração |
-| **Pesquisar** | Radar de Mercado (nichos/subnichos, palavras-chave, vídeos fora da curva, oportunidades) · Concorrentes (canais concorrentes + auditorias) |
+| **Pesquisar** | Radar de Mercado (nichos/subnichos, palavras-chave, vídeos fora da curva, oportunidades e mapa de mercado automático do canal) · Concorrentes (canais concorrentes + auditorias) |
 | **Criar** | Laboratório de Ideias (temas e avaliação) · Estúdio de Roteiros (projetos, títulos, estrutura narrativa, roteiros) |
 | **Produzir** | Publicação & Thumbnail (prompts de thumbnail, descrição, palavras-chave, tags, hashtags) · Storyboard & Prompts (prompts de imagem por trecho da narração) · Planejamento |
 | **Integrações** | DeepSeek (API Key, teste, status, modelo) · Firecrawl (6 contas independentes, teste por conta, status) · outras integrações preparadas |
@@ -281,6 +281,13 @@ As chaves de API **não** ficam nessas tabelas: ficam no `vault.secrets`.
   curva com critérios explícitos (`views ≥ 5.000` e `views/inscritos ≥ 3×` ou `≥ 2×` a mediana dos
   outros vídeos do mesmo canal na amostra). Falhas no Firecrawl viram avisos não fatais; falhas na
   YouTube Data API ou no DeepSeek marcam a pesquisa como `failed`.
+- **`market-map`** — mapa de mercado automático do canal: exige JWT e `{ channel_id }`, analisa
+  descrição/nicho/configurações e vídeos públicos reais do canal, classifica o segmento editorial
+  com DeepSeek, busca canais e vídeos candidatos na YouTube Data API v3, seleciona os mais
+  relevantes por desempenho relativo real (`views/inscritos`, desempenho vs mediana do próprio canal,
+  outliers) e gera temas, formatos, canais pequenos com resultado, assuntos pouco explorados e
+  oportunidades com evidências reais (`dados_comprovados` ou `hipotese`). Salva em `research_runs`
+  (`kind='channel_map'`) e serve de contexto no Laboratório de Ideias.
 
 ## O que já funciona
 
@@ -302,6 +309,11 @@ As chaves de API **não** ficam nessas tabelas: ficam no `vault.secrets`.
   da curva e oportunidades com YouTube Data API v3 + Firecrawl v2 + DeepSeek, histórico persistido em
   `research_runs`, filtros por categoria, abertura de pesquisas anteriores, fontes/links, critérios
   transparentes de outlier e estados de execução/falha/sem resultados
+- **Mapa de mercado automático do canal:** identifica segmento editorial, formatos, público,
+  concorrentes reais e vídeos de destaque a partir dos dados públicos do canal, com top 10 canais e
+  top 15 vídeos expansíveis (12 canais e 20 vídeos), temas, formatos com potencial, canais pequenos
+  com resultado, assuntos pouco explorados, oportunidades com evidências reais (badges Comprovado /
+  Hipótese), riscos e próximos dados a coletar; integrado ao histórico e ao Laboratório de Ideias
 - Migrações SQL completas (esquema + RLS + Vault) e Edge Functions prontas para deploy
 - Arquitetura de agentes especializados preservada para os próximos módulos
 - Modo de visualização local em desenvolvimento quando o Supabase ainda não foi configurado

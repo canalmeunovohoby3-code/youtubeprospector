@@ -62,6 +62,8 @@ const actionLabels: Record<string, string> = {
   'storyboard.generated': 'Storyboard gerado',
   'market_radar.completed': 'Pesquisa de mercado concluída',
   'market_radar.failed': 'Pesquisa de mercado falhou',
+  'market_map.completed': 'Mapa de mercado do canal gerado',
+  'market_map.failed': 'Mapa de mercado do canal falhou',
 }
 
 function logDetailTitle(log: OperationLog): string | null {

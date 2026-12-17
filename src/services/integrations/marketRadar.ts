@@ -11,3 +11,9 @@ export async function runMarketRadar(input: {
     kind: input.kind,
   })
 }
+
+export async function mapChannelMarket(channelId: string): Promise<{ run: ResearchRun }> {
+  return invokeEdgeFunction<{ run: ResearchRun }>('market-map', {
+    channel_id: channelId,
+  })
+}

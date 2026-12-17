@@ -118,7 +118,7 @@ export interface Database {
           id: string
           user_id: string
           channel_id: string | null
-          kind: 'niche_scan' | 'keyword_scan' | 'outlier_scan' | 'opportunity_scan' | 'competitor_scan'
+          kind: 'niche_scan' | 'keyword_scan' | 'outlier_scan' | 'opportunity_scan' | 'competitor_scan' | 'channel_map'
           query: string
           parameters: Json
           status: 'pending' | 'running' | 'completed' | 'failed'
@@ -136,7 +136,7 @@ export interface Database {
           id?: string
           user_id?: string
           channel_id?: string | null
-          kind: 'niche_scan' | 'keyword_scan' | 'outlier_scan' | 'opportunity_scan' | 'competitor_scan'
+          kind: 'niche_scan' | 'keyword_scan' | 'outlier_scan' | 'opportunity_scan' | 'competitor_scan' | 'channel_map'
           query: string
           parameters?: Json
           status?: 'pending' | 'running' | 'completed' | 'failed'

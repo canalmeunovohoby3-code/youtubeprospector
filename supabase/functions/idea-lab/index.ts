@@ -14,6 +14,7 @@ import {
 import { logOperation } from '../_shared/operationLog.ts'
 import {
   clampInt,
+  cleanNumber,
   cleanStringList,
   cleanText,
   competitorInsightsContext,
