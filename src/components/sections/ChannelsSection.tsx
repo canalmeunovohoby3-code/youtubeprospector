@@ -13,9 +13,19 @@ import { useToast } from '@/components/ui/useToast'
 import { useAuth } from '@/hooks/useAuth'
 import { useQuery } from '@/hooks/useQuery'
 import { cn, formatDate, getErrorMessage, getInitials, isPreviewUrl } from '@/lib/utils'
+import { syncChannel } from '@/services/integrations/channelSync'
 import { startYouTubeOAuth } from '@/services/integrations/youtubeOAuth'
 import { deleteChannel, listChannels } from '@/services/supabase/channels'
-import type { ChannelWithSettings } from '@/types/domain'
+import { listMonitors } from '@/services/supabase/monitors'
+import { listChannelSnapshots } from '@/services/supabase/snapshots'
+import type { ChannelSnapshot, ChannelWithSettings, MonitorWithChannel } from '@/types/domain'
+import { parseSnapshot } from '@/types/insights'
+
+type ChannelsData = {
+  channels: ChannelWithSettings[]
+  monitors: MonitorWithChannel[]
+  snapshots: ChannelSnapshot[]
+}
 
 type FilterValue = 'all' | 'owned' | 'competitor'
 
@@ -29,10 +39,19 @@ export function ChannelsSection() {
   const { previewMode } = useAuth()
   const toast = useToast()
   const [searchParams, setSearchParams] = useSearchParams()
-  const { data, loading, error, reload } = useQuery<ChannelWithSettings[]>(
-    () => (previewMode ? Promise.resolve([]) : listChannels()),
+  const { data, loading, error, reload } = useQuery<ChannelsData>(
+    async () => {
+      if (previewMode) return { channels: [], monitors: [], snapshots: [] }
+      const [channels, monitors, snapshots] = await Promise.all([
+        listChannels(),
+        listMonitors(),
+        listChannelSnapshots(),
+      ])
+      return { channels, monitors, snapshots }
+    },
     [previewMode],
   )
+  const [syncingId, setSyncingId] = useState<string | null>(null)
   const [filter, setFilter] = useState<FilterValue>('all')
   const [formState, setFormState] = useState<{ channel: ChannelWithSettings | null } | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<ChannelWithSettings | null>(null)
@@ -110,7 +129,37 @@ export function ChannelsSection() {
     }
   }
 
-  const channels = data ?? []
+  const channels = data?.channels ?? []
+  const monitors = data?.monitors ?? []
+  const snapshots = data?.snapshots ?? []
+
+  const monitorIdByChannel = new Map(monitors.map((monitor) => [monitor.channel_id, monitor.id]))
+  const latestSnapshotByChannel = new Map<string, ChannelSnapshot>()
+  for (const snapshot of snapshots) {
+    for (const [channelId, monitorId] of monitorIdByChannel.entries()) {
+      if (monitorId === snapshot.monitor_id && !latestSnapshotByChannel.has(channelId)) {
+        latestSnapshotByChannel.set(channelId, snapshot)
+      }
+    }
+  }
+
+  const handleSyncChannel = async (channel: ChannelWithSettings) => {
+    setSyncingId(channel.id)
+    try {
+      await syncChannel(channel.id)
+      toast({ tone: 'success', title: 'Dados do canal atualizados', description: channel.title })
+      reload()
+    } catch (syncError) {
+      toast({
+        tone: 'error',
+        title: `Falha ao atualizar ${channel.title}`,
+        description: getErrorMessage(syncError),
+      })
+    } finally {
+      setSyncingId(null)
+    }
+  }
+
   const counts: Record<FilterValue, number> = {
     all: channels.length,
     owned: channels.filter((channel) => channel.is_owned).length,
@@ -252,6 +301,9 @@ export function ChannelsSection() {
             <ChannelCard
               key={channel.id}
               channel={channel}
+              latestSnapshot={latestSnapshotByChannel.get(channel.id) ?? null}
+              syncing={syncingId === channel.id}
+              onSync={() => void handleSyncChannel(channel)}
               onEdit={() => setFormState({ channel })}
               onDelete={() => setDeleteTarget(channel)}
               disabled={previewMode}
@@ -291,15 +343,22 @@ export function ChannelsSection() {
 
 function ChannelCard({
   channel,
+  latestSnapshot,
+  syncing,
+  onSync,
   onEdit,
   onDelete,
   disabled,
 }: {
   channel: ChannelWithSettings
+  latestSnapshot: ChannelSnapshot | null
+  syncing: boolean
+  onSync: () => void
   onEdit: () => void
   onDelete: () => void
   disabled?: boolean
 }) {
+  const snapshot = latestSnapshot ? parseSnapshot(latestSnapshot) : null
   const settings = channel.channel_settings
   const pillars = settings?.content_pillars ?? []
   const metaRows: { label: string; value: string | null | undefined }[] = [
@@ -396,9 +455,70 @@ function ChannelCard({
         </div>
       </div>
 
+      <div className="mx-5 mb-4 rounded-xl border border-line/70 bg-abyss-900/40 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[10px] font-semibold tracking-[0.14em] text-faint uppercase">
+            {channel.is_owned ? 'Dados públicos + privados disponíveis' : 'Dados públicos (YouTube Data API)'}
+          </p>
+          {snapshot ? (
+            <span className="text-[10px] text-faint">
+              Coleta: {formatDate(latestSnapshot?.captured_at ?? null)}
+            </span>
+          ) : null}
+        </div>
+        {snapshot ? (
+          <div className="mt-2 space-y-1.5 text-xs text-muted">
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              <span>
+                Inscritos:{' '}
+                <span className="text-ink-soft tabular-nums">
+                  {snapshot.metrics.hidden_subscriber_count
+                    ? 'oculto'
+                    : (snapshot.metrics.subscriber_count?.toLocaleString('pt-BR') ?? 'indisponível')}
+                </span>
+              </span>
+              <span>
+                Views totais:{' '}
+                <span className="text-ink-soft tabular-nums">
+                  {snapshot.metrics.view_count?.toLocaleString('pt-BR') ?? 'indisponível'}
+                </span>
+              </span>
+              <span>
+                Vídeos recentes: <span className="text-ink-soft tabular-nums">{snapshot.metrics.recent_videos_collected}</span>
+              </span>
+            </div>
+            {channel.is_owned ? (
+              snapshot.metrics.private_analytics?.available ? (
+                <p className="text-[11px] leading-relaxed text-success">
+                  YouTube Analytics (últimos 28 dias):{' '}
+                  {(snapshot.metrics.private_analytics.views ?? 0).toLocaleString('pt-BR')} visualizações ·{' '}
+                  {(snapshot.metrics.private_analytics.estimated_minutes_watched ?? 0).toLocaleString('pt-BR')} min assistidos
+                </p>
+              ) : (
+                <p className="text-[11px] leading-relaxed text-faint">
+                  Analytics privado indisponível: {snapshot.metrics.private_analytics?.reason ?? 'conecte o canal em Integrações.'}
+                </p>
+              )
+            ) : (
+              <p className="text-[11px] leading-relaxed text-faint">
+                Métricas privadas do YouTube Analytics não são coletadas para concorrentes.
+              </p>
+            )}
+          </div>
+        ) : (
+          <p className="mt-1.5 text-xs text-muted">
+            Nenhuma coleta ainda. Use “Atualizar dados” para buscar métricas públicas reais.
+          </p>
+        )}
+      </div>
+
       <div className="mt-auto flex items-center justify-between gap-2 border-t border-line/70 bg-abyss-900/40 px-5 py-3">
         <span className="text-[11px] text-faint">Atualizado em {formatDate(channel.updated_at)}</span>
         <div className="flex items-center gap-1">
+          <Button variant="ghost" size="sm" onClick={onSync} loading={syncing} disabled={disabled || syncing}>
+            {!syncing ? <RefreshCw className="h-3.5 w-3.5" aria-hidden /> : null}
+            Atualizar dados
+          </Button>
           <Button variant="ghost" size="sm" onClick={onEdit} disabled={disabled}>
             <Pencil className="h-3.5 w-3.5" aria-hidden />
             Editar

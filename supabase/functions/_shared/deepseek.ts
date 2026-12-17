@@ -37,6 +37,7 @@ export type DeepSeekResult = {
   content: string
   model: string
   usage: DeepSeekUsage | null
+  finishReason: string | null
 }
 
 function getBaseUrl(): string {
@@ -233,12 +234,19 @@ export async function deepseekChat(options: DeepSeekChatOptions): Promise<DeepSe
     }
 
     const choices = (
-      data as { choices?: Array<{ message?: { content?: string | null } }> } | null
+      data as {
+        choices?: Array<{
+          message?: { content?: string | null }
+          finish_reason?: string | null
+        }>
+      } | null
     )?.choices
     const content = choices?.[0]?.message?.content
     if (typeof content !== 'string' || content.trim().length === 0) {
       throw new HttpError('A DeepSeek retornou uma resposta vazia.', 502)
     }
+    const finishReason =
+      typeof choices?.[0]?.finish_reason === 'string' ? choices[0].finish_reason : null
 
     const usage = (data as { usage?: DeepSeekUsage } | null)?.usage ?? null
     const resolvedModel = (data as { model?: string } | null)?.model || model
@@ -253,6 +261,7 @@ export async function deepseekChat(options: DeepSeekChatOptions): Promise<DeepSe
             total_tokens: Number(usage.total_tokens ?? 0),
           }
         : null,
+      finishReason,
     }
   } catch (error) {
     if (error instanceof HttpError) throw error

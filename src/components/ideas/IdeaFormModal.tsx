@@ -5,27 +5,36 @@ import { Modal } from '@/components/ui/Modal'
 import { useToast } from '@/components/ui/useToast'
 import { ideaStatusMeta } from '@/lib/labels'
 import { emptyToNull, getErrorMessage } from '@/lib/utils'
-import { createIdea } from '@/services/supabase/ideas'
+import { createIdea, updateIdea } from '@/services/supabase/ideas'
 import type { ChannelLite } from '@/services/supabase/channels'
 import type { ContentIdea } from '@/types/domain'
 
 type IdeaFormModalProps = {
+  idea?: ContentIdea | null
   channels: ChannelLite[]
+  defaultChannelId?: string
   onClose: () => void
   onSaved: () => void
 }
 
 const statuses = Object.keys(ideaStatusMeta) as ContentIdea['status'][]
 
-export function IdeaFormModal({ channels, onClose, onSaved }: IdeaFormModalProps) {
+export function IdeaFormModal({
+  idea,
+  channels,
+  defaultChannelId,
+  onClose,
+  onSaved,
+}: IdeaFormModalProps) {
   const formId = useId()
   const toast = useToast()
-  const [title, setTitle] = useState('')
-  const [channelId, setChannelId] = useState('')
-  const [status, setStatus] = useState<ContentIdea['status']>('backlog')
-  const [hook, setHook] = useState('')
-  const [angle, setAngle] = useState('')
-  const [rationale, setRationale] = useState('')
+  const editing = Boolean(idea)
+  const [title, setTitle] = useState(idea?.title ?? '')
+  const [channelId, setChannelId] = useState(idea?.channel_id ?? defaultChannelId ?? '')
+  const [status, setStatus] = useState<ContentIdea['status']>(idea?.status ?? 'backlog')
+  const [hook, setHook] = useState(idea?.hook ?? '')
+  const [angle, setAngle] = useState(idea?.angle ?? '')
+  const [rationale, setRationale] = useState(idea?.rationale ?? '')
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
@@ -37,18 +46,31 @@ export function IdeaFormModal({ channels, onClose, onSaved }: IdeaFormModalProps
       setError('Informe o título da ideia.')
       return
     }
+    const cleanChannelId = emptyToNull(channelId)
 
     setSaving(true)
     try {
-      await createIdea({
-        title: cleanTitle,
-        channel_id: emptyToNull(channelId),
-        status,
-        hook: emptyToNull(hook),
-        angle: emptyToNull(angle),
-        rationale: emptyToNull(rationale),
-      })
-      toast({ tone: 'success', title: 'Ideia registrada', description: cleanTitle })
+      if (idea) {
+        await updateIdea(idea.id, {
+          title: cleanTitle,
+          channel_id: cleanChannelId,
+          status,
+          hook: emptyToNull(hook),
+          angle: emptyToNull(angle),
+          rationale: emptyToNull(rationale),
+        })
+        toast({ tone: 'success', title: 'Ideia atualizada', description: cleanTitle })
+      } else {
+        await createIdea({
+          title: cleanTitle,
+          channel_id: cleanChannelId,
+          status,
+          hook: emptyToNull(hook),
+          angle: emptyToNull(angle),
+          rationale: emptyToNull(rationale),
+        })
+        toast({ tone: 'success', title: 'Ideia registrada', description: cleanTitle })
+      }
       onSaved()
     } catch (submitError) {
       setError(getErrorMessage(submitError))
@@ -62,15 +84,19 @@ export function IdeaFormModal({ channels, onClose, onSaved }: IdeaFormModalProps
       open
       onClose={onClose}
       size="lg"
-      title="Nova ideia"
-      description="Registre uma ideia manualmente. Na Fase 2, o Laboratório também receberá ideias geradas por pesquisa real."
+      title={editing ? 'Editar ideia' : 'Nova ideia'}
+      description={
+        editing
+          ? 'Atualize os dados da ideia. A análise da IA é preservada.'
+          : 'Registre uma ideia manualmente ou use "Gerar com IA" para criar ideias fundamentadas em dados reais.'
+      }
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>
           <Button type="submit" form={formId} loading={saving}>
-            Salvar ideia
+            {editing ? 'Salvar alterações' : 'Salvar ideia'}
           </Button>
         </>
       }

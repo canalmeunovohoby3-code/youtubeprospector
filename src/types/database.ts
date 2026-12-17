@@ -289,6 +289,8 @@ export interface Database {
           opportunity_score: number | null
           status: 'backlog' | 'evaluating' | 'approved' | 'rejected' | 'converted'
           source: 'manual' | 'ai_research' | 'ai_opportunity'
+          is_favorite: boolean
+          analysis: Json | null
           created_at: string
           updated_at: string
         }
@@ -304,6 +306,8 @@ export interface Database {
           opportunity_score?: number | null
           status?: 'backlog' | 'evaluating' | 'approved' | 'rejected' | 'converted'
           source?: 'manual' | 'ai_research' | 'ai_opportunity'
+          is_favorite?: boolean
+          analysis?: Json | null
           created_at?: string
           updated_at?: string
         }
@@ -315,6 +319,8 @@ export interface Database {
           rationale?: string | null
           opportunity_score?: number | null
           status?: 'backlog' | 'evaluating' | 'approved' | 'rejected' | 'converted'
+          is_favorite?: boolean
+          analysis?: Json | null
           updated_at?: string
         }
         Relationships: []

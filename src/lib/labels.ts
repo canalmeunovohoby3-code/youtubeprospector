@@ -95,7 +95,7 @@ export const providerMeta: Record<
   },
   youtube_analytics: {
     name: 'YouTube Analytics API',
-    role: 'Dados privados dos seus próprios canais via OAuth 2.0 (previsto para fase futura).',
+    role: 'Dados privados dos seus próprios canais via OAuth 2.0 (visualizações, minutos assistidos e canal autorizado).',
     envVars: [
       'YOUTUBE_OAUTH_CLIENT_ID',
       'YOUTUBE_OAUTH_CLIENT_SECRET',

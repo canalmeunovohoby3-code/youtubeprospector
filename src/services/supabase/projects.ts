@@ -1,4 +1,5 @@
-import type { Channel, ProjectWithChannel, VideoProject } from '@/types/domain'
+import type { Json } from '@/types/database'
+import type { Channel, ProjectWithChannel, Script, VideoProject } from '@/types/domain'
 import { requireSupabase, requireUserId } from './client'
 import { recordOperation } from './logs'
 
@@ -107,4 +108,39 @@ export async function deleteProject(id: string): Promise<void> {
     entity_type: 'video_project',
     entity_id: id,
   })
+}
+
+export function projectToInput(project: ProjectWithChannel): ProjectInput {
+  return {
+    title: project.title,
+    channel_id: project.channel_id,
+    format: project.format,
+    content_type: project.content_type,
+    niche: project.niche,
+    target_keyword: project.target_keyword,
+    status: project.status,
+    planned_publish_at: project.planned_publish_at,
+  }
+}
+
+export type ScriptUpdateInput = Partial<{
+  title: string | null
+  hook: string | null
+  body: string | null
+  status: Script['status']
+  outline: Json | null
+  seo: Json | null
+  estimated_duration_seconds: number | null
+}>
+
+export async function updateScript(id: string, patch: ScriptUpdateInput): Promise<Script> {
+  const client = requireSupabase()
+  const { data, error } = await client
+    .from('scripts')
+    .update({ ...patch, updated_at: new Date().toISOString() })
+    .eq('id', id)
+    .select('*')
+    .single()
+  if (error) throw error
+  return data
 }

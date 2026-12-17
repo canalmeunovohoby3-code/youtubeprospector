@@ -1,3 +1,4 @@
+import type { Json } from '@/types/database'
 import type { Channel, ContentIdea, IdeaWithChannel } from '@/types/domain'
 import { requireSupabase, requireUserId } from './client'
 import { recordOperation } from './logs'
@@ -9,7 +10,20 @@ export type IdeaInput = {
   rationale: string | null
   channel_id: string | null
   status: ContentIdea['status']
+  analysis?: Json | null
+  is_favorite?: boolean
 }
+
+export type IdeaUpdateInput = Partial<{
+  title: string
+  hook: string | null
+  angle: string | null
+  rationale: string | null
+  channel_id: string | null
+  status: ContentIdea['status']
+  is_favorite: boolean
+  analysis: Json | null
+}>
 
 export async function listIdeas(): Promise<IdeaWithChannel[]> {
   const client = requireSupabase()
@@ -45,6 +59,8 @@ export async function createIdea(input: IdeaInput): Promise<ContentIdea> {
       channel_id: input.channel_id,
       status: input.status,
       source: 'manual',
+      analysis: input.analysis ?? null,
+      is_favorite: input.is_favorite ?? false,
     })
     .select('*')
     .single()
@@ -54,6 +70,25 @@ export async function createIdea(input: IdeaInput): Promise<ContentIdea> {
     action: 'idea.created',
     entity_type: 'content_idea',
     entity_id: data.id,
+    detail: { title: data.title },
+  })
+  return data
+}
+
+export async function updateIdea(id: string, patch: IdeaUpdateInput): Promise<ContentIdea> {
+  const client = requireSupabase()
+  const { data, error } = await client
+    .from('content_ideas')
+    .update({ ...patch, updated_at: new Date().toISOString() })
+    .eq('id', id)
+    .select('*')
+    .single()
+  if (error) throw error
+
+  await recordOperation({
+    action: 'idea.updated',
+    entity_type: 'content_idea',
+    entity_id: id,
     detail: { title: data.title },
   })
   return data

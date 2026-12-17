@@ -1,19 +1,30 @@
-import { useState } from 'react'
-import { Flame, Radar, RefreshCw } from 'lucide-react'
+import { useEffect, useState, type FormEvent } from 'react'
+import { Flame, Radar, RefreshCw, Search } from 'lucide-react'
+import { RadarResultView } from '@/components/radar/RadarResultView'
 import { Alert } from '@/components/ui/Alert'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { EmptyState } from '@/components/ui/EmptyState'
-import { LoadingState } from '@/components/ui/Spinner'
+import { Field, Input, Select } from '@/components/ui/Field'
+import { LoadingState, Spinner } from '@/components/ui/Spinner'
+import { useToast } from '@/components/ui/useToast'
 import { useAuth } from '@/hooks/useAuth'
 import { useQuery } from '@/hooks/useQuery'
 import { researchKindMeta, researchStatusMeta } from '@/lib/labels'
-import { cn, formatDateTime } from '@/lib/utils'
+import { cn, formatDateTime, getErrorMessage } from '@/lib/utils'
+import { runMarketRadar } from '@/services/integrations/marketRadar'
 import { listResearchRuns } from '@/services/supabase/research'
 import type { ResearchRun } from '@/types/domain'
+import type { RadarKind } from '@/types/radar'
 
-type KindFilter = 'all' | 'niche_scan' | 'keyword_scan' | 'outlier_scan' | 'opportunity_scan' | 'competitor_scan'
+type KindFilter =
+  | 'all'
+  | 'niche_scan'
+  | 'keyword_scan'
+  | 'outlier_scan'
+  | 'opportunity_scan'
+  | 'competitor_scan'
 
 const kindFilters: { value: KindFilter; label: string }[] = [
   { value: 'all', label: 'Todas' },
@@ -24,15 +35,37 @@ const kindFilters: { value: KindFilter; label: string }[] = [
   { value: 'competitor_scan', label: 'Concorrentes' },
 ]
 
+const researchKindOptions: { value: RadarKind; label: string }[] = [
+  { value: 'niche_scan', label: 'Nichos e subnichos' },
+  { value: 'keyword_scan', label: 'Palavras-chave' },
+  { value: 'outlier_scan', label: 'Vídeos fora da curva' },
+  { value: 'opportunity_scan', label: 'Oportunidades' },
+]
+
+const EMPTY_RUNS: ResearchRun[] = []
+
 export function ResearchSection() {
   const { previewMode } = useAuth()
+  const toast = useToast()
   const { data, loading, error, reload } = useQuery<ResearchRun[]>(
     () => (previewMode ? Promise.resolve([]) : listResearchRuns()),
     [previewMode],
   )
   const [filter, setFilter] = useState<KindFilter>('all')
+  const [query, setQuery] = useState('')
+  const [kind, setKind] = useState<RadarKind>('niche_scan')
+  const [running, setRunning] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
 
-  const runs = data ?? []
+  const runs = data ?? EMPTY_RUNS
+
+  useEffect(() => {
+    if (!selectedId && runs.length > 0) {
+      setSelectedId(runs[0].id)
+    }
+  }, [runs, selectedId])
+
   const counts: Record<KindFilter, number> = {
     all: runs.length,
     niche_scan: 0,
@@ -45,13 +78,122 @@ export function ResearchSection() {
     if (run.kind in counts) counts[run.kind as KindFilter] += 1
   }
   const filtered = filter === 'all' ? runs : runs.filter((run) => run.kind === filter)
+  const selectedRun = runs.find((run) => run.id === selectedId) ?? runs[0] ?? null
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setSubmitError(null)
+    const cleanQuery = query.trim()
+    if (cleanQuery.length < 2) {
+      setSubmitError('Informe um nicho, subnicho ou palavra-chave com pelo menos 2 caracteres.')
+      return
+    }
+    setRunning(true)
+    try {
+      const { run } = await runMarketRadar({ query: cleanQuery, kind })
+      setSelectedId(run.id)
+      setFilter('all')
+      toast({
+        tone: 'success',
+        title: 'Pesquisa concluída',
+        description: run.summary ? run.summary.slice(0, 140) : `Consulta "${cleanQuery}" processada.`,
+      })
+      reload()
+    } catch (runError) {
+      const message = getErrorMessage(runError)
+      setSubmitError(message)
+      toast({ tone: 'error', title: 'A pesquisa de mercado falhou', description: message })
+      reload()
+    } finally {
+      setRunning(false)
+    }
+  }
 
   return (
     <div className="space-y-5">
-      <Alert tone="info">
-        Radar de Mercado: pesquisas de nichos, subnichos, palavras-chave, vídeos fora da curva e
-        oportunidades. A execução (DeepSeek + Firecrawl + YouTube Data API) será ativada na Fase 2.
-      </Alert>
+      <Card>
+        <form onSubmit={handleSubmit} className="space-y-4 p-5" noValidate>
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-brand-400/20 bg-brand-500/10 text-brand-300">
+              <Radar className="h-[18px] w-[18px]" aria-hidden />
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-display text-[15px] font-semibold text-ink">
+                Nova pesquisa de mercado
+              </h2>
+              <p className="mt-1 text-[13px] leading-relaxed text-muted">
+                Consulta dados públicos reais na YouTube Data API v3, complementa com fontes web via
+                Firecrawl e interpreta tudo com o DeepSeek. Os resultados e as fontes ficam salvos no
+                histórico.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid gap-3 lg:grid-cols-[200px_1fr_auto] lg:items-end">
+            <Field label="Tipo de pesquisa" htmlFor="radar-kind">
+              <Select
+                id="radar-kind"
+                value={kind}
+                onChange={(event) => setKind(event.target.value as RadarKind)}
+                disabled={previewMode || running}
+              >
+                {researchKindOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field
+              label="Nicho, subnicho ou palavra-chave"
+              htmlFor="radar-query"
+              hint={`${query.trim().length}/120`}
+            >
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-faint"
+                  aria-hidden
+                />
+                <Input
+                  id="radar-query"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="Ex.: finanças pessoais para iniciantes"
+                  maxLength={120}
+                  className="pl-10"
+                  disabled={previewMode || running}
+                />
+              </div>
+            </Field>
+            <Button
+              type="submit"
+              loading={running}
+              disabled={previewMode || running}
+              title={previewMode ? 'Disponível com sessão autenticada' : undefined}
+            >
+              {!running ? <Search className="h-4 w-4" aria-hidden /> : null}
+              Pesquisar
+            </Button>
+          </div>
+
+          {running ? (
+            <div className="flex items-start gap-2.5 rounded-xl border border-brand-400/20 bg-brand-500/[0.06] px-3.5 py-3 text-xs leading-relaxed text-ink-soft">
+              <Spinner className="mt-0.5 shrink-0" />
+              <span>
+                Executando a pesquisa real: coleta na YouTube Data API v3, coleta complementar no
+                Firecrawl, interpretação no DeepSeek e gravação no histórico. Aguarde alguns
+                segundos…
+              </span>
+            </div>
+          ) : null}
+
+          {submitError ? (
+            <Alert tone="danger" title="Não foi possível concluir a pesquisa">
+              {submitError}
+            </Alert>
+          ) : null}
+        </form>
+      </Card>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="no-scrollbar -mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-1">
@@ -89,49 +231,72 @@ export function ResearchSection() {
           {error}
         </Alert>
       ) : loading ? (
-        <LoadingState label="Carregando pesquisas…" />
+        <LoadingState label="Carregando histórico de pesquisas…" />
       ) : runs.length === 0 ? (
         <EmptyState
           icon={Radar}
           title="Nenhuma pesquisa registrada"
-          description="Quando o Radar estiver ativo, cada varredura de nicho, subnicho, palavra-chave, vídeo fora da curva ou oportunidade aparecerá aqui com status, resumo interpretativo e dados coletados."
-          hint="Disponível na Fase 2"
+          description="Digite um nicho, subnicho ou palavra-chave no formulário acima e clique em Pesquisar. Cada pesquisa será executada nas integrações reais e ficará salva neste histórico."
         />
       ) : filtered.length === 0 ? (
         <EmptyState
           icon={Flame}
           title="Nenhuma pesquisa neste tipo"
-          description="Selecione outro filtro ou aguarde novas varreduras do Radar de Mercado."
+          description="Selecione outro filtro ou execute uma nova pesquisa."
+          className="py-10"
         />
       ) : (
         <div className="space-y-3">
           {filtered.map((run) => {
-            const kind = researchKindMeta[run.kind] ?? { label: run.kind, tone: 'neutral' as const }
-            const status = researchStatusMeta[run.status] ?? {
+            const kindMeta = researchKindMeta[run.kind] ?? {
+              label: run.kind,
+              tone: 'neutral' as const,
+            }
+            const statusMeta = researchStatusMeta[run.status] ?? {
               label: run.status,
               tone: 'neutral' as const,
             }
+            const isSelected = selectedRun?.id === run.id
             return (
-              <Card key={run.id} className="p-5">
+              <button
+                key={run.id}
+                type="button"
+                onClick={() => setSelectedId(run.id)}
+                className={cn(
+                  'w-full cursor-pointer rounded-2xl border p-4 text-left transition-colors',
+                  isSelected
+                    ? 'border-brand-400/40 bg-brand-500/[0.06]'
+                    : 'border-line bg-panel/70 hover:border-line-strong',
+                )}
+              >
                 <div className="flex flex-wrap items-center gap-2">
-                  <Badge tone={kind.tone}>{kind.label}</Badge>
-                  <Badge tone={status.tone}>{status.label}</Badge>
+                  <Badge tone={kindMeta.tone}>{kindMeta.label}</Badge>
+                  <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>
                   <span className="ml-auto text-[11px] text-faint">
                     {formatDateTime(run.created_at)}
                   </span>
                 </div>
-                <h3 className="mt-3 font-display text-[15px] font-semibold text-ink">{run.query}</h3>
+                <div className="mt-2.5 flex flex-wrap items-start justify-between gap-2">
+                  <h3 className="font-display text-[15px] font-semibold text-ink">{run.query}</h3>
+                  <span className="text-[11px] font-medium text-brand-300">
+                    {isSelected ? 'Exibindo resultado' : 'Abrir resultado'}
+                  </span>
+                </div>
                 {run.summary ? (
-                  <p className="mt-1.5 text-[13px] leading-relaxed text-ink-soft">{run.summary}</p>
+                  <p className="mt-1.5 line-clamp-2 text-[13px] leading-relaxed text-ink-soft">
+                    {run.summary}
+                  </p>
                 ) : null}
                 {run.error_message ? (
                   <p className="mt-2 text-xs text-danger">{run.error_message}</p>
                 ) : null}
-              </Card>
+              </button>
             )
           })}
         </div>
       )}
+
+      {selectedRun ? <RadarResultView run={selectedRun} /> : null}
     </div>
   )
 }

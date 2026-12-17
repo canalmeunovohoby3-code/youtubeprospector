@@ -126,7 +126,9 @@ restritas ao `service_role` (usadas somente pelas Edge Functions).
 
 ```bash
 supabase functions deploy \
-  ai-agent integration-status integration-keys firecrawl-proxy youtube-proxy
+  ai-agent integration-status integration-keys firecrawl-proxy youtube-proxy \
+  market-radar youtube-oauth
+supabase functions deploy youtube-oauth-callback --no-verify-jwt
 ```
 
 As chaves da DeepSeek e das 6 contas Firecrawl podem ser inseridas diretamente na tela
@@ -150,7 +152,7 @@ Opcionais:
 
 - `APP_ORIGIN` — origem permitida em CORS (ex.: `https://seu-app.vercel.app`; padrão `*`).
 - `DEEPSEEK_BASE_URL` — padrão `https://api.deepseek.com`.
-- `FIRECRAWL_BASE_URL` — padrão `https://api.firecrawl.dev` (endpoints `/v1/scrape`, `/v1/search` e `/v2/team/credit-usage`).
+- `FIRECRAWL_BASE_URL` — padrão `https://api.firecrawl.dev` (endpoints v2: `/v2/scrape`, `/v2/search` e `/v2/team/credit-usage`).
 - `YOUTUBE_OAUTH_CLIENT_ID`, `YOUTUBE_OAUTH_CLIENT_SECRET`, `YOUTUBE_OAUTH_REFRESH_TOKEN` — fase futura.
 
 As funções validam o JWT do usuário (`auth.getUser()`) e continuam protegidas mesmo se implantadas
@@ -268,10 +270,17 @@ As chaves de API **não** ficam nessas tabelas: ficam no `vault.secrets`.
 - **`integration-keys`** — ações `save`, `delete` e `test` para a chave DeepSeek e para cada uma das
   6 contas Firecrawl; grava/remove no Vault via `service_role`, testa a conexão, aplica o resultado ao
   controle de rotação e registra operações sem o valor da chave.
-- **`firecrawl-proxy`** — ações `scrape` e `search` com rotação automática entre as 6 contas e
-  registro de tentativas/falhas.
+- **`firecrawl-proxy`** — ações `scrape` (`/v2/scrape`) e `search` (`/v2/search`) com rotação
+  automática entre as 6 contas e registro de tentativas/falhas.
 - **`youtube-proxy`** — ações `channel` (por ID ou handle) e `search_videos` (com estatísticas reais
   de `videos.list`).
+- **`market-radar`** — Radar de Mercado (Fase 2): exige JWT, registra a pesquisa em
+  `research_runs`, coleta vídeos/canais reais na YouTube Data API v3, busca fontes complementares no
+  Firecrawl (`/v2/search`), interpreta somente os dados reais com DeepSeek (JSON validado, evidências
+  inventadas descartadas) e salva resultados, análise, tokens e status. Classifica vídeos fora da
+  curva com critérios explícitos (`views ≥ 5.000` e `views/inscritos ≥ 3×` ou `≥ 2×` a mediana dos
+  outros vídeos do mesmo canal na amostra). Falhas no Firecrawl viram avisos não fatais; falhas na
+  YouTube Data API ou no DeepSeek marcam a pesquisa como `failed`.
 
 ## O que já funciona
 
@@ -287,17 +296,21 @@ As chaves de API **não** ficam nessas tabelas: ficam no `vault.secrets`.
 - Planejamento Editorial alimentado pelas datas reais dos projetos
 - Configurações de perfil e preferências do workspace, com RLS
 - Tela de Integrações com configuração segura e testes de conexão para DeepSeek, as 6 contas
-  Firecrawl e YouTube Data API v3; campos OAuth da YouTube Analytics armazenados como configuração
-  futura
+  Firecrawl e YouTube Data API v3; YouTube Analytics via OAuth 2.0 com refresh token no Vault e
+  importação automática do canal próprio
+- **Radar de Mercado funcional (Fase 2):** pesquisas reais de nichos, palavras-chave, vídeos fora
+  da curva e oportunidades com YouTube Data API v3 + Firecrawl v2 + DeepSeek, histórico persistido em
+  `research_runs`, filtros por categoria, abertura de pesquisas anteriores, fontes/links, critérios
+  transparentes de outlier e estados de execução/falha/sem resultados
 - Migrações SQL completas (esquema + RLS + Vault) e Edge Functions prontas para deploy
-- Arquitetura de agentes especializados preservada para a Fase 2
+- Arquitetura de agentes especializados preservada para os próximos módulos
 - Modo de visualização local em desenvolvimento quando o Supabase ainda não foi configurado
 
 ## Pendências (próximas fases)
 
-- **Fase 2:** execução real das pesquisas no Radar, auditorias de canais e geração de
+- **Fase 2 (demais módulos):** auditorias de canais e geração de
   ideias/estratégia/roteiro/títulos/SEO/thumbnail/storyboard pelos agentes via DeepSeek, usando
-  YouTube Data API e Firecrawl; telas de execução e visualização de resultados
+  YouTube Data API e Firecrawl (o Radar de Mercado já está funcional)
 - **Fase 3:** monitoramento automático com coleta agendada de snapshots e gráficos históricos usando
   as credenciais OAuth da YouTube Analytics já conectadas
 - **Publicação:** deploy do frontend na Vercel, configuração de domínio, variáveis de ambiente de

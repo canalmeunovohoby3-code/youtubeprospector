@@ -40,3 +40,50 @@ export async function listScenesWithContext(): Promise<SceneWithContext[]> {
     }
   })
 }
+
+export async function insertScene(input: {
+  script_id: string
+  position: number
+  narration: string
+  visual_description: string | null
+  image_prompt: string | null
+  negative_prompt: string | null
+  camera_notes: string | null
+  duration_seconds: number | null
+}): Promise<string> {
+  const client = requireSupabase()
+  const { data: userData } = await client.auth.getUser()
+  if (!userData.user) throw new Error('Sessão expirada. Entre novamente.')
+  const { data, error } = await client
+    .from('scenes')
+    .insert({ ...input, user_id: userData.user.id })
+    .select('id')
+    .single()
+  if (error) throw error
+  return data.id as string
+}
+
+export async function updateScene(
+  id: string,
+  patch: {
+    narration?: string
+    visual_description?: string | null
+    image_prompt?: string | null
+    negative_prompt?: string | null
+    camera_notes?: string | null
+    duration_seconds?: number | null
+  },
+): Promise<void> {
+  const client = requireSupabase()
+  const { error } = await client
+    .from('scenes')
+    .update({ ...patch, updated_at: new Date().toISOString() })
+    .eq('id', id)
+  if (error) throw error
+}
+
+export async function deleteScene(id: string): Promise<void> {
+  const client = requireSupabase()
+  const { error } = await client.from('scenes').delete().eq('id', id)
+  if (error) throw error
+}

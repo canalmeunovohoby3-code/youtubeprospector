@@ -66,7 +66,7 @@ Deno.serve(async (req) => {
         typeof rawOptions.onlyMainContent === 'boolean' ? rawOptions.onlyMainContent : true
 
       logDetail = { url: parsedUrl.toString(), formats }
-      const result = await firecrawlRequest<Record<string, unknown>>('/v1/scrape', {
+      const result = await firecrawlRequest<Record<string, unknown>>('/v2/scrape', {
         url: parsedUrl.toString(),
         formats,
         onlyMainContent,
@@ -92,7 +92,7 @@ Deno.serve(async (req) => {
       const limit = Math.min(10, Math.max(1, Math.round(rawLimit)))
 
       logDetail = { query, limit }
-      const result = await firecrawlRequest<Record<string, unknown>>('/v1/search', {
+      const result = await firecrawlRequest<Record<string, unknown>>('/v2/search', {
         query,
         limit,
       })

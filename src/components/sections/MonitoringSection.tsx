@@ -14,6 +14,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { useQuery } from '@/hooks/useQuery'
 import { monitorFrequencyMeta } from '@/lib/labels'
 import { formatDateTime, getErrorMessage, getInitials } from '@/lib/utils'
+import { syncChannel } from '@/services/integrations/channelSync'
 import { listChannelsLite, type ChannelLite } from '@/services/supabase/channels'
 import {
   createMonitor,
@@ -21,11 +22,14 @@ import {
   listMonitors,
   updateMonitor,
 } from '@/services/supabase/monitors'
-import type { ChannelMonitor, MonitorWithChannel } from '@/types/domain'
+import { listChannelSnapshots } from '@/services/supabase/snapshots'
+import type { ChannelMonitor, ChannelSnapshot, MonitorWithChannel } from '@/types/domain'
+import { parseSnapshot } from '@/types/insights'
 
 type MonitorQueryData = {
   monitors: MonitorWithChannel[]
   channels: ChannelLite[]
+  snapshots: ChannelSnapshot[]
 }
 
 const frequencies = Object.keys(monitorFrequencyMeta) as ChannelMonitor['frequency'][]
@@ -35,12 +39,17 @@ export function MonitoringSection() {
   const toast = useToast()
   const { data, loading, error, reload } = useQuery<MonitorQueryData>(
     async () => {
-      if (previewMode) return { monitors: [], channels: [] }
-      const [monitors, channels] = await Promise.all([listMonitors(), listChannelsLite()])
-      return { monitors, channels }
+      if (previewMode) return { monitors: [], channels: [], snapshots: [] }
+      const [monitors, channels, snapshots] = await Promise.all([
+        listMonitors(),
+        listChannelsLite(),
+        listChannelSnapshots(),
+      ])
+      return { monitors, channels, snapshots }
     },
     [previewMode],
   )
+  const [syncingMonitorId, setSyncingMonitorId] = useState<string | null>(null)
   const [channelId, setChannelId] = useState('')
   const [frequency, setFrequency] = useState<ChannelMonitor['frequency']>('weekly')
   const [adding, setAdding] = useState(false)
@@ -51,8 +60,37 @@ export function MonitoringSection() {
 
   const monitors = data?.monitors ?? []
   const channels = data?.channels ?? []
+  const snapshots = data?.snapshots ?? []
   const monitoredChannelIds = new Set(monitors.map((monitor) => monitor.channel_id))
   const availableChannels = channels.filter((channel) => !monitoredChannelIds.has(channel.id))
+
+  const snapshotsByMonitor = new Map<string, ChannelSnapshot[]>()
+  for (const snapshot of snapshots) {
+    const list = snapshotsByMonitor.get(snapshot.monitor_id) ?? []
+    list.push(snapshot)
+    snapshotsByMonitor.set(snapshot.monitor_id, list)
+  }
+
+  const handleSyncMonitor = async (monitor: MonitorWithChannel) => {
+    setSyncingMonitorId(monitor.id)
+    try {
+      await syncChannel(monitor.channel_id)
+      toast({
+        tone: 'success',
+        title: 'Dados atualizados',
+        description: `${monitor.channel?.title ?? 'Canal'} — snapshot salvo no histórico.`,
+      })
+      reload()
+    } catch (syncError) {
+      toast({
+        tone: 'error',
+        title: 'Não foi possível atualizar os dados do canal',
+        description: getErrorMessage(syncError),
+      })
+    } finally {
+      setSyncingMonitorId(null)
+    }
+  }
 
   const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -140,9 +178,9 @@ export function MonitoringSection() {
   return (
     <div className="space-y-5">
       <Alert tone="info">
-        Os monitores ficam registrados no banco e prontos para uso. A coleta automática via YouTube
-        Data API e a execução agendada serão ativadas nas próximas fases. Nenhuma métrica é
-        inventada.
+        Use “Atualizar agora” em cada monitor para coletar um snapshot real (YouTube Data API v3 e,
+        para canal próprio conectado via OAuth, métricas privadas do YouTube Analytics). O
+        agendamento automático periódico ainda não está ativado; nenhuma métrica é inventada.
       </Alert>
 
       {error ? (
@@ -246,7 +284,7 @@ export function MonitoringSection() {
             icon={Activity}
             title="Nenhum canal monitorado"
             description="Configure monitores para acompanhar crescimento, frequência de publicação e padrões de conteúdo dos canais cadastrados. O histórico de snapshots ficará disponível aqui."
-            hint="Coleta automática em fase futura"
+            hint="Coleta manual disponível · agendamento automático pendente"
             className="py-10"
           />
         ) : (
@@ -254,6 +292,10 @@ export function MonitoringSection() {
             {monitors.map((monitor) => {
               const frequencyMeta = monitorFrequencyMeta[monitor.frequency]
               const busy = busyId === monitor.id
+              const monitorSnapshots = snapshotsByMonitor.get(monitor.id) ?? []
+              const latestSnapshot = monitorSnapshots[0] ?? null
+              const parsed = latestSnapshot ? parseSnapshot(latestSnapshot) : null
+              const syncing = syncingMonitorId === monitor.id
               return (
                 <Card key={monitor.id} className="p-5">
                   <div className="flex flex-wrap items-start gap-4">
@@ -297,6 +339,15 @@ export function MonitoringSection() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        size="sm"
+                        onClick={() => void handleSyncMonitor(monitor)}
+                        loading={syncing}
+                        disabled={previewMode || syncing || busy}
+                      >
+                        {!syncing ? <RefreshCw className="h-3.5 w-3.5" aria-hidden /> : null}
+                        Atualizar agora
+                      </Button>
                       <Select
                         wrapperClassName="w-32"
                         className="h-8 text-xs"
@@ -340,6 +391,83 @@ export function MonitoringSection() {
                         <Trash2 className="h-4 w-4" aria-hidden />
                       </Button>
                     </div>
+                  </div>
+
+                  <div className="mt-4 border-t border-line/70 pt-3">
+                    {parsed && latestSnapshot ? (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted">
+                          <span>
+                            Dados públicos (YouTube Data API):{' '}
+                            <span className="text-ink-soft tabular-nums">
+                              {parsed.metrics.hidden_subscriber_count
+                                ? 'inscritos ocultos'
+                                : `${(parsed.metrics.subscriber_count ?? 0).toLocaleString('pt-BR')} inscritos`}
+                            </span>{' '}
+                            ·{' '}
+                            <span className="text-ink-soft tabular-nums">
+                              {(parsed.metrics.view_count ?? 0).toLocaleString('pt-BR')} views totais
+                            </span>{' '}
+                            · <span className="text-ink-soft tabular-nums">{parsed.metrics.recent_videos_collected}</span> vídeo(s) na amostra ·{' '}
+                            <span className="text-ink-soft tabular-nums">{parsed.metrics.outliers_count}</span> fora do padrão
+                          </span>
+                        </div>
+                        {monitor.channel?.is_owned ? (
+                          parsed.metrics.private_analytics?.available ? (
+                            <p className="text-xs leading-relaxed text-success">
+                              Dados privados (YouTube Analytics, últimos 28 dias):{' '}
+                              <span className="font-medium tabular-nums">
+                                {(parsed.metrics.private_analytics.views ?? 0).toLocaleString('pt-BR')} visualizações
+                              </span>{' '}
+                              e{' '}
+                              <span className="font-medium tabular-nums">
+                                {(parsed.metrics.private_analytics.estimated_minutes_watched ?? 0).toLocaleString('pt-BR')} minutos assistidos
+                              </span>
+                              .
+                            </p>
+                          ) : (
+                            <p className="text-xs leading-relaxed text-muted">
+                              Dados privados (YouTube Analytics) indisponíveis:{' '}
+                              {parsed.metrics.private_analytics?.reason ??
+                                'conecte o canal próprio em Integrações → YouTube Analytics API.'}
+                            </p>
+                          )
+                        ) : (
+                          <p className="text-xs leading-relaxed text-faint">
+                            Métricas privadas do YouTube Analytics não se aplicam a canais concorrentes.
+                          </p>
+                        )}
+                        {monitorSnapshots.length > 1 ? (
+                          <details className="rounded-lg border border-line bg-abyss-900/40">
+                            <summary className="cursor-pointer list-none px-3 py-2 text-[11px] font-medium text-ink-soft">
+                              Histórico de coletas ({monitorSnapshots.length})
+                            </summary>
+                            <ul className="divide-y divide-line/50 border-t border-line/70">
+                              {monitorSnapshots.slice(0, 8).map((snapshot) => {
+                                const item = parseSnapshot(snapshot)
+                                return (
+                                  <li
+                                    key={snapshot.id}
+                                    className="flex flex-wrap justify-between gap-1 px-3 py-1.5 text-[11px] text-muted"
+                                  >
+                                    <span>{formatDateTime(snapshot.captured_at)}</span>
+                                    <span>
+                                      Inscritos: {(item.metrics.subscriber_count ?? 0).toLocaleString('pt-BR')} · Views:{' '}
+                                      {(item.metrics.view_count ?? 0).toLocaleString('pt-BR')} · Fora do padrão: {item.metrics.outliers_count}
+                                    </span>
+                                  </li>
+                                )
+                              })}
+                            </ul>
+                          </details>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-muted">
+                        Nenhuma coleta realizada ainda. Clique em “Atualizar agora” para coletar dados
+                        públicos reais (e dados privados do Analytics se este canal próprio estiver conectado).
+                      </p>
+                    )}
                   </div>
                 </Card>
               )

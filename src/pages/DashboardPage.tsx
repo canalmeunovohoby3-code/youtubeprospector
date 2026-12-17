@@ -2,11 +2,14 @@ import { Link } from 'react-router-dom'
 import {
   Activity,
   ArrowUpRight,
+  CalendarRange,
   CheckCircle2,
   Circle,
+  Eye,
   Film,
   Lightbulb,
   PenLine,
+  Radar,
   RefreshCw,
   Tv,
   Workflow,
@@ -49,6 +52,16 @@ const actionLabels: Record<string, string> = {
   'monitor.created': 'Monitor configurado',
   'monitor.updated': 'Monitor atualizado',
   'monitor.deleted': 'Monitor removido',
+  'channel.synced': 'Dados do canal atualizados',
+  'channel.sync_failed': 'Falha ao atualizar dados do canal',
+  'idea.generated': 'Ideias geradas por IA',
+  'idea.analyzed': 'Ideia analisada por IA',
+  'idea.updated': 'Ideia atualizada',
+  'script.generated': 'Roteiro gerado',
+  'script.publication_generated': 'Pacote de publicação gerado',
+  'storyboard.generated': 'Storyboard gerado',
+  'market_radar.completed': 'Pesquisa de mercado concluída',
+  'market_radar.failed': 'Pesquisa de mercado falhou',
 }
 
 function logDetailTitle(log: OperationLog): string | null {
@@ -96,6 +109,7 @@ export function DashboardPage() {
   const activity = data?.activity ?? []
   const activityTotal = activity.reduce((total, point) => total + point.count, 0)
   const recentLogs = data?.recentLogs ?? []
+  const latestSnapshots = data?.latestSnapshots ?? []
   const projectStatus = data?.projectStatus ?? {}
   const pipelineEntries = Object.entries(projectStatus)
 
@@ -157,7 +171,7 @@ export function DashboardPage() {
         </Alert>
       ) : null}
 
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <StatCard
           label="Canais no workspace"
           value={displayValue(counts?.channels)}
@@ -172,16 +186,16 @@ export function DashboardPage() {
           loading={loading}
         />
         <StatCard
-          label="Projetos de vídeo"
-          value={displayValue(counts?.projects)}
+          label="Pesquisas de mercado"
+          value={displayValue(counts?.researchRuns)}
           hint={
             previewMode
               ? 'Disponível com sessão autenticada'
-              : counts && counts.projects > 0
-                ? `${pipelineEntries.length} etapa(s) do pipeline em uso`
-                : 'Nenhum projeto criado ainda'
+              : counts && counts.researchRuns > 0
+                ? 'Registradas no Radar de Mercado'
+                : 'Nenhuma pesquisa registrada ainda'
           }
-          icon={Film}
+          icon={Radar}
           loading={loading}
         />
         <StatCard
@@ -198,19 +212,120 @@ export function DashboardPage() {
           loading={loading}
         />
         <StatCard
+          label="Projetos de vídeo"
+          value={displayValue(counts?.projects)}
+          hint={
+            previewMode
+              ? 'Disponível com sessão autenticada'
+              : counts && counts.projects > 0
+                ? `${pipelineEntries.length} etapa(s) do pipeline em uso`
+                : 'Nenhum projeto criado ainda'
+          }
+          icon={Film}
+          loading={loading}
+        />
+        <StatCard
           label="Roteiros produzidos"
           value={displayValue(counts?.scripts)}
           hint={
             previewMode
               ? 'Disponível com sessão autenticada'
               : counts && counts.scripts > 0
-                ? 'Roteiros vinculados aos projetos'
-                : 'Produção de roteiros chega na Fase 2'
+                ? 'Roteiros gerados e versionados'
+                : 'Nenhum roteiro gerado ainda'
           }
           icon={PenLine}
           loading={loading}
         />
+        <StatCard
+          label="Vídeos planejados"
+          value={displayValue(counts?.plannedVideos)}
+          hint={
+            previewMode
+              ? 'Disponível com sessão autenticada'
+              : counts && counts.plannedVideos > 0
+                ? 'Com data prevista de publicação'
+                : 'Nenhum vídeo com data prevista'
+          }
+          icon={CalendarRange}
+          loading={loading}
+        />
       </section>
+
+      <Card>
+        <CardHeader>
+          <div>
+            <CardTitle>Desempenho dos canais (última coleta)</CardTitle>
+            <CardDescription>
+              Dados públicos da YouTube Data API v3 e, apenas para canal próprio conectado, dados
+              privados do YouTube Analytics.
+            </CardDescription>
+          </div>
+          <Eye className="h-4 w-4 text-faint" aria-hidden />
+        </CardHeader>
+        <CardContent>
+          {loading ? (
+            <div className="h-24 animate-pulse-soft rounded-xl border border-line/60 bg-abyss-900/40" />
+          ) : latestSnapshots.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-[13px] leading-relaxed text-muted">
+              Nenhuma coleta de métricas registrada ainda. Atualize os dados de um canal em{' '}
+              <Link to="/canais" className="text-brand-300 hover:text-brand-200">
+                Meus Canais
+              </Link>{' '}
+              ou em{' '}
+              <Link to="/canais?aba=monitoramento" className="text-brand-300 hover:text-brand-200">
+                Monitoramento
+              </Link>
+              .
+            </p>
+          ) : (
+            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {latestSnapshots.map((snapshot) => (
+                <div
+                  key={snapshot.channel_id}
+                  className="rounded-xl border border-line bg-abyss-900/40 p-4"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="truncate text-sm font-medium text-ink">{snapshot.channel_title}</p>
+                    <span className="shrink-0 text-[10px] text-faint">
+                      {formatRelativeTime(snapshot.captured_at)}
+                    </span>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+                    <span>
+                      Inscritos:{' '}
+                      <span className="text-ink-soft tabular-nums">
+                        {snapshot.subscriber_count !== null
+                          ? snapshot.subscriber_count.toLocaleString('pt-BR')
+                          : 'indisponível'}
+                      </span>
+                    </span>
+                    <span>
+                      Views totais:{' '}
+                      <span className="text-ink-soft tabular-nums">
+                        {snapshot.view_count !== null
+                          ? snapshot.view_count.toLocaleString('pt-BR')
+                          : 'indisponível'}
+                      </span>
+                    </span>
+                  </div>
+                  {snapshot.private_analytics_available ? (
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-success">
+                      Analytics (28 dias):{' '}
+                      {(snapshot.private_views ?? 0).toLocaleString('pt-BR')} visualizações ·{' '}
+                      {(snapshot.private_minutes ?? 0).toLocaleString('pt-BR')} min assistidos
+                    </p>
+                  ) : (
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-faint">
+                      {snapshot.outliers_count} vídeo(s) fora do padrão na última amostra pública.
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <section className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">

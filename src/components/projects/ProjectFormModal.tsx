@@ -12,6 +12,7 @@ import type { VideoProject } from '@/types/domain'
 type ProjectFormModalProps = {
   project?: VideoProject | null
   channels: ChannelLite[]
+  defaultPlannedDate?: string
   onClose: () => void
   onSaved: () => void
 }
@@ -26,7 +27,13 @@ function dateInputToIso(value: string): string | null {
   return new Date(year, month - 1, day, 12, 0, 0).toISOString()
 }
 
-export function ProjectFormModal({ project, channels, onClose, onSaved }: ProjectFormModalProps) {
+export function ProjectFormModal({
+  project,
+  channels,
+  defaultPlannedDate,
+  onClose,
+  onSaved,
+}: ProjectFormModalProps) {
   const formId = useId()
   const toast = useToast()
   const editing = Boolean(project)
@@ -38,7 +45,9 @@ export function ProjectFormModal({ project, channels, onClose, onSaved }: Projec
   const [contentType, setContentType] = useState(project?.content_type ?? '')
   const [niche, setNiche] = useState(project?.niche ?? '')
   const [targetKeyword, setTargetKeyword] = useState(project?.target_keyword ?? '')
-  const [plannedDate, setPlannedDate] = useState(formatDateInput(project?.planned_publish_at))
+  const [plannedDate, setPlannedDate] = useState(
+    formatDateInput(project?.planned_publish_at) || defaultPlannedDate || '',
+  )
 
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -86,7 +95,7 @@ export function ProjectFormModal({ project, channels, onClose, onSaved }: Projec
       onClose={onClose}
       size="lg"
       title={editing ? 'Editar projeto de vídeo' : 'Novo projeto de vídeo'}
-      description="O projeto é o contêiner que reunirá estratégia, roteiro, SEO e storyboard nas próximas fases."
+      description="O projeto é o contêiner que reúne estratégia, roteiro, publicação, thumbnail, storyboard e planejamento."
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={saving}>
