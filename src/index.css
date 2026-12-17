@@ -1,0 +1,159 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/plus-jakarta-sans";
+
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Plus Jakarta Sans Variable", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+
+  --color-abyss-950: #050912;
+  --color-abyss-900: #070d1a;
+  --color-abyss-850: #091122;
+  --color-abyss-800: #0c162b;
+  --color-abyss-700: #11203a;
+  --color-abyss-600: #182c4d;
+
+  --color-panel: #0b1426;
+  --color-panel-raised: #0f1a31;
+  --color-line: #1a2947;
+  --color-line-strong: #253a63;
+
+  --color-ink: #eaf1ff;
+  --color-ink-soft: #c3d2ec;
+  --color-muted: #8699b9;
+  --color-faint: #5f7395;
+
+  --color-brand-50: #eef6ff;
+  --color-brand-100: #d9ebff;
+  --color-brand-200: #bcdcff;
+  --color-brand-300: #8ec5ff;
+  --color-brand-400: #59a6ff;
+  --color-brand-500: #3b82f6;
+  --color-brand-600: #2563eb;
+  --color-brand-700: #1d4ed8;
+  --color-brand-800: #1e3a8a;
+  --color-brand-900: #16306e;
+  --color-brand-950: #0b1a42;
+
+  --color-success: #34d399;
+  --color-warning: #fbbf24;
+  --color-danger: #f87171;
+
+  --shadow-panel: 0 24px 60px -32px rgba(0, 0, 0, 0.75);
+  --shadow-glow: 0 0 0 1px rgba(89, 166, 255, 0.18), 0 18px 48px -24px rgba(37, 99, 235, 0.45);
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background-color: var(--color-abyss-950);
+  }
+
+  body {
+    @apply bg-abyss-950 font-sans text-ink antialiased;
+    min-height: 100vh;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  ::selection {
+    background-color: rgba(59, 130, 246, 0.35);
+    color: #f4f8ff;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #24365a transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: #24365a;
+    border-radius: 999px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: #314a78;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-brand-400);
+    outline-offset: 2px;
+  }
+
+  button,
+  [role="button"],
+  a {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+@utility app-backdrop {
+  background-color: var(--color-abyss-950);
+  background-image:
+    radial-gradient(1100px 620px at 8% -8%, rgba(37, 99, 235, 0.16), transparent 60%),
+    radial-gradient(900px 520px at 100% 0%, rgba(56, 189, 248, 0.08), transparent 55%),
+    radial-gradient(800px 600px at 50% 110%, rgba(30, 58, 138, 0.16), transparent 60%);
+}
+
+@utility surface-grid {
+  background-image:
+    linear-gradient(to right, rgba(148, 178, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 178, 255, 0.045) 1px, transparent 1px);
+  background-size: 44px 44px;
+}
+
+@utility text-balance {
+  text-wrap: balance;
+}
+
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@keyframes yi-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes yi-pulse-soft {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@utility animate-fade-up {
+  animation: yi-fade-up 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@utility animate-pulse-soft {
+  animation: yi-pulse-soft 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-up,
+  .animate-pulse-soft {
+    animation: none;
+  }
+}
