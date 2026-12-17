@@ -212,6 +212,13 @@ com `--no-verify-jwt`.
   - **Renovação automática:** o access token é mantido em cache por isolate e renovado via refresh
     token quando expira; em `401` da API há renovação forçada e uma nova tentativa. O refresh token
     nunca sai do Vault/servidor.
+  - **Importação automática do canal próprio:** ao concluir o OAuth, o callback identifica o canal
+    real (`channels.list?mine=true`), cria ou atualiza o registro em `channels` com
+    `is_owned = true` (nome, ID, handle, URL, descrição e thumbnail), garante as configurações
+    padrão em `channel_settings` sem exigir campos estratégicos e redireciona para `/canais` com
+    uma confirmação. Canais já cadastrados são reconhecidos por `youtube_channel_id`/handle e
+    atualizados sem duplicar, preservando nicho e configurações existentes. O cadastro manual em
+    Meus Canais continua disponível para concorrentes e canais de referência.
   - **Metadados:** canal autorizado, data de conexão e última verificação ficam em
     `integration_configs.settings` (não secreto) do provedor `youtube_analytics`.
   - **Ações:** “Testar consulta” chama `youtube-oauth` (`test`) e “Desconectar” (`disconnect`) revoga

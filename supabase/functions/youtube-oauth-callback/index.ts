@@ -17,7 +17,9 @@ import {
   getYouTubeOAuthRedirectUri,
   runYouTubeAnalyticsCheck,
   saveYouTubeConnectionMetadata,
+  upsertOwnedChannelFromYouTube,
   verifyOAuthState,
+  type YouTubeChannelInfo,
 } from '../_shared/youtubeOAuth.ts'
 
 type ErrorReason =
@@ -28,12 +30,15 @@ type ErrorReason =
   | 'not_configured'
   | 'token_exchange_failed'
   | 'missing_refresh_token'
+  | 'channel_not_found'
+  | 'channel_lookup_failed'
+  | 'channel_save_failed'
   | 'save_failed'
   | 'server_unavailable'
   | 'callback_failed'
 
-function redirectTo(origin: string, params: Record<string, string>): Response {
-  const target = new URL('/integracoes', origin)
+function redirectTo(origin: string, path: string, params: Record<string, string>): Response {
+  const target = new URL(path, origin)
   for (const [key, value] of Object.entries(params)) target.searchParams.set(key, value)
   return new Response(null, {
     status: 302,
@@ -49,8 +54,11 @@ function redirectTo(origin: string, params: Record<string, string>): Response {
  * Callback público do OAuth 2.0 do Google (GET). Não exige JWT porque é uma
  * navegação de redirect do navegador; a proteção CSRF é o state assinado
  * (HMAC-SHA256, curta duração, vinculado ao usuário). Tokens nunca são
- * devolvidos ao navegador: apenas um redirect de volta à aplicação com um
- * código de status.
+ * devolvidos ao navegador.
+ *
+ * Ao concluir com sucesso: identifica o canal real na YouTube Data API,
+ * cria/atualiza o registro em `channels` como canal próprio (`is_owned=true`)
+ * e redireciona para a lista de canais (`/canais`) com o resultado.
  */
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
@@ -80,7 +88,7 @@ Deno.serve(async (req) => {
         detail: { reason },
       })
     }
-    return redirectTo(returnOrigin, { youtube: 'error', reason })
+    return redirectTo(returnOrigin, '/integracoes', { youtube: 'error', reason })
   }
 
   try {
@@ -95,13 +103,16 @@ Deno.serve(async (req) => {
     }
 
     if (providerError) {
-      return redirectTo(returnOrigin, {
+      return redirectTo(returnOrigin, '/integracoes', {
         youtube: 'error',
         reason: providerError === 'access_denied' ? 'access_denied' : 'authorization_failed',
       })
     }
     if (!userId) {
-      return redirectTo(fallbackOrigin, { youtube: 'error', reason: 'invalid_state' })
+      return redirectTo(fallbackOrigin, '/integracoes', {
+        youtube: 'error',
+        reason: 'invalid_state',
+      })
     }
     if (!code) {
       return await fail('missing_code')
@@ -159,6 +170,18 @@ Deno.serve(async (req) => {
       return await fail('missing_refresh_token')
     }
 
+    // O canal precisa ser identificado com dados reais antes de confirmar a conexão.
+    let channel: YouTubeChannelInfo
+    try {
+      const fetched = await fetchAuthorizedYouTubeChannel(tokens.accessToken)
+      if (!fetched) {
+        return await fail('channel_not_found')
+      }
+      channel = fetched
+    } catch {
+      return await fail('channel_lookup_failed')
+    }
+
     if (!refreshAlreadyInVault) {
       try {
         await setVaultSecret(admin, YOUTUBE_OAUTH_REFRESH_TOKEN_SECRET_NAME, refreshToken)
@@ -169,14 +192,14 @@ Deno.serve(async (req) => {
 
     clearYouTubeAccessTokenCache(userId)
 
-    let channel = null
-    try {
-      channel = await fetchAuthorizedYouTubeChannel(tokens.accessToken)
-    } catch {
-      channel = null
-    }
-
     const check = await runYouTubeAnalyticsCheck(admin, userId)
+
+    let channelAction: 'created' | 'updated'
+    try {
+      channelAction = await upsertOwnedChannelFromYouTube(admin, userId, channel)
+    } catch {
+      return await fail('channel_save_failed')
+    }
 
     try {
       await saveYouTubeConnectionMetadata(admin, userId, { channel, check })
@@ -190,13 +213,15 @@ Deno.serve(async (req) => {
       entityType: 'integration',
       status: 'success',
       detail: {
-        channel_connected: Boolean(channel),
+        channel_connected: true,
+        channel_action: channelAction,
         check_ok: check.status === 'ok',
       },
     })
 
-    return redirectTo(returnOrigin, {
+    return redirectTo(returnOrigin, '/canais', {
       youtube: 'connected',
+      channel: channelAction,
       check: check.status === 'ok' ? 'ok' : 'failed',
     })
   } catch (error) {

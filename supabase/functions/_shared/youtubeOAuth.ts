@@ -414,6 +414,9 @@ export async function getYouTubeAccessToken(
 export type YouTubeChannelInfo = {
   id: string
   title: string
+  handle: string | null
+  url: string
+  description: string | null
   thumbnailUrl: string | null
 }
 
@@ -424,7 +427,7 @@ export async function fetchAuthorizedYouTubeChannel(
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
   try {
     const response = await fetch(
-      `${YOUTUBE_DATA_API}/channels?part=snippet&mine=true&fields=items(id,snippet(title,thumbnails))`,
+      `${YOUTUBE_DATA_API}/channels?part=snippet&mine=true`,
       {
         method: 'GET',
         headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' },
@@ -448,11 +451,32 @@ export async function fetchAuthorizedYouTubeChannel(
     const first = items[0]
     if (!first || typeof first.id !== 'string') return null
     const snippet = (first.snippet ?? {}) as Record<string, unknown>
+    const title =
+      typeof snippet.title === 'string' && snippet.title.trim() ? snippet.title.trim() : first.id
+    const rawCustomUrl =
+      typeof snippet.customUrl === 'string' && snippet.customUrl.trim()
+        ? snippet.customUrl.trim()
+        : null
+    const handle = rawCustomUrl
+      ? rawCustomUrl.startsWith('@')
+        ? rawCustomUrl
+        : `@${rawCustomUrl}`
+      : null
+    const url = handle
+      ? `https://www.youtube.com/${handle}`
+      : `https://www.youtube.com/channel/${first.id}`
+    const description =
+      typeof snippet.description === 'string' && snippet.description.trim()
+        ? snippet.description.trim()
+        : null
     const thumbnails = (snippet.thumbnails ?? {}) as Record<string, { url?: unknown } | undefined>
-    const thumbUrl = thumbnails.default?.url ?? thumbnails.medium?.url ?? thumbnails.high?.url
+    const thumbUrl = thumbnails.high?.url ?? thumbnails.medium?.url ?? thumbnails.default?.url
     return {
       id: first.id,
-      title: typeof snippet.title === 'string' && snippet.title ? snippet.title : first.id,
+      title,
+      handle,
+      url,
+      description,
       thumbnailUrl: typeof thumbUrl === 'string' ? thumbUrl : null,
     }
   } catch (error) {
@@ -464,6 +488,116 @@ export async function fetchAuthorizedYouTubeChannel(
   } finally {
     clearTimeout(timeout)
   }
+}
+
+export type ChannelImportResult = 'created' | 'updated'
+
+async function ensureDefaultChannelSettings(
+  admin: SupabaseClient,
+  channelId: string,
+  userId: string,
+): Promise<void> {
+  const { data: existing, error } = await admin
+    .from('channel_settings')
+    .select('channel_id')
+    .eq('channel_id', channelId)
+    .maybeSingle()
+  if (error) {
+    throw new HttpError('Não foi possível verificar as configurações do canal.', 500)
+  }
+  if (existing) return
+  const { error: insertError } = await admin.from('channel_settings').upsert(
+    {
+      channel_id: channelId,
+      user_id: userId,
+      language: 'pt-BR',
+    },
+    { onConflict: 'channel_id', ignoreDuplicates: true },
+  )
+  if (insertError) {
+    throw new HttpError('Não foi possível criar as configurações do canal.', 500)
+  }
+}
+
+/**
+ * Cria ou atualiza o canal próprio a partir dos dados reais retornados pela
+ * YouTube Data API. Campos estratégicos opcionais (nicho, público, tom, etc.)
+ * não são exigidos nem sobrescritos em canais já existentes.
+ */
+export async function upsertOwnedChannelFromYouTube(
+  admin: SupabaseClient,
+  userId: string,
+  channel: YouTubeChannelInfo,
+): Promise<ChannelImportResult> {
+  const now = new Date().toISOString()
+  const channelFields = {
+    youtube_channel_id: channel.id,
+    title: channel.title,
+    handle: channel.handle,
+    url: channel.url,
+    description: channel.description,
+    thumbnail_url: channel.thumbnailUrl,
+    is_owned: true,
+    updated_at: now,
+  }
+
+  async function findExisting(
+    column: 'youtube_channel_id' | 'handle',
+    value: string,
+  ): Promise<{ id: string } | null> {
+    const { data, error } = await admin
+      .from('channels')
+      .select('id')
+      .eq('user_id', userId)
+      .eq(column, value)
+      .maybeSingle()
+    if (error) {
+      throw new HttpError('Não foi possível verificar se o canal já está cadastrado.', 500)
+    }
+    return (data as { id: string } | null) ?? null
+  }
+
+  async function updateExisting(existingId: string): Promise<ChannelImportResult> {
+    const { error } = await admin
+      .from('channels')
+      .update(channelFields)
+      .eq('id', existingId)
+      .eq('user_id', userId)
+    if (error) {
+      throw new HttpError('Não foi possível atualizar o canal importado do YouTube.', 500)
+    }
+    await ensureDefaultChannelSettings(admin, existingId, userId)
+    return 'updated'
+  }
+
+  let existing = await findExisting('youtube_channel_id', channel.id)
+  if (!existing && channel.handle) {
+    existing = await findExisting('handle', channel.handle)
+  }
+  if (existing) return updateExisting(existing.id)
+
+  const { data: inserted, error: insertError } = await admin
+    .from('channels')
+    .insert({
+      user_id: userId,
+      ...channelFields,
+      created_at: now,
+    })
+    .select('id')
+    .single()
+  if (insertError) {
+    if ((insertError as { code?: string }).code === '23505') {
+      const race = await findExisting('youtube_channel_id', channel.id)
+      if (race) return updateExisting(race.id)
+    }
+    throw new HttpError('Não foi possível cadastrar automaticamente o canal do YouTube.', 500)
+  }
+  const insertedId = (inserted as { id?: string } | null)?.id
+  if (!insertedId) {
+    throw new HttpError('Não foi possível cadastrar automaticamente o canal do YouTube.', 500)
+  }
+  await ensureDefaultChannelSettings(admin, insertedId, userId)
+  return 'created'
 }
 
 export type AnalyticsReportSummary = {

@@ -122,7 +122,7 @@ export function ChannelFormModal({ channel, onClose, onSaved }: ChannelFormModal
       onClose={onClose}
       size="lg"
       title={editing ? 'Editar canal' : 'Novo canal'}
-      description="Cadastre canais próprios ou concorrentes. As configurações abaixo orientam os agentes de análise e produção."
+      description="Use para cadastrar canais concorrentes ou outros canais manualmente. Para o seu canal próprio, use &quot;Conectar meu canal do YouTube&quot; em Meus Canais. As configurações abaixo são opcionais e orientam os agentes de análise e produção."
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={saving}>

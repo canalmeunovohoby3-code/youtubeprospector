@@ -64,6 +64,11 @@ const OAUTH_ERROR_MESSAGES: Record<string, string> = {
   save_failed: 'Não foi possível salvar as credenciais no servidor.',
   server_unavailable: 'Armazenamento seguro indisponível no servidor.',
   authorization_failed: 'A autorização no Google falhou ou foi revogada.',
+  channel_not_found: 'A conta Google autorizada não possui um canal do YouTube vinculado.',
+  channel_lookup_failed:
+    'Não foi possível consultar os dados do canal na YouTube Data API v3. Verifique se a API está habilitada no Google Cloud.',
+  channel_save_failed:
+    'O canal foi autorizado, mas não foi possível salvá-lo em Meus Canais. Tente conectar novamente.',
   callback_failed: 'Erro interno ao concluir a autorização do YouTube.',
 }
 

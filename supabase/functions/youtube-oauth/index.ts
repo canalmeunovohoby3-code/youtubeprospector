@@ -29,6 +29,8 @@ import {
   revokeGoogleToken,
   runYouTubeAnalyticsCheck,
   updateYouTubeCheckMetadata,
+  upsertOwnedChannelFromYouTube,
+  type YouTubeChannelInfo,
 } from '../_shared/youtubeOAuth.ts'
 
 /**
@@ -82,6 +84,18 @@ Deno.serve(async (req) => {
     if (action === 'test') {
       const admin = requireAdminClient()
       const result = await runYouTubeAnalyticsCheck(admin, auth.user.id)
+
+      // Mantém o canal próprio sincronizado com os dados reais da API
+      // (também importa o canal caso a conexão tenha sido feita antes desta rotina).
+      const channel = (result.details as { channel?: YouTubeChannelInfo } | undefined)?.channel
+      if (result.status === 'ok' && channel?.id) {
+        try {
+          await upsertOwnedChannelFromYouTube(admin, auth.user.id, channel)
+        } catch {
+          // A importação do canal não invalida o resultado da consulta Analytics.
+        }
+      }
+
       await updateYouTubeCheckMetadata(admin, auth.user.id, result)
       await logOperation(client, {
         userId: auth.user.id,

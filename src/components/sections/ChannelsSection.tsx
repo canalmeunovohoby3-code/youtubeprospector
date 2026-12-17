@@ -1,5 +1,6 @@
-import { useState } from 'react'
-import { Pencil, Plus, RefreshCw, Trash2, Tv } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { MonitorPlay, Pencil, Plus, RefreshCw, Trash2, Tv } from 'lucide-react'
 import { ChannelFormModal } from '@/components/channels/ChannelFormModal'
 import { Alert } from '@/components/ui/Alert'
 import { Badge } from '@/components/ui/Badge'
@@ -12,6 +13,7 @@ import { useToast } from '@/components/ui/useToast'
 import { useAuth } from '@/hooks/useAuth'
 import { useQuery } from '@/hooks/useQuery'
 import { cn, formatDate, getErrorMessage, getInitials, isPreviewUrl } from '@/lib/utils'
+import { startYouTubeOAuth } from '@/services/integrations/youtubeOAuth'
 import { deleteChannel, listChannels } from '@/services/supabase/channels'
 import type { ChannelWithSettings } from '@/types/domain'
 
@@ -26,6 +28,7 @@ const filters: { value: FilterValue; label: string }[] = [
 export function ChannelsSection() {
   const { previewMode } = useAuth()
   const toast = useToast()
+  const [searchParams, setSearchParams] = useSearchParams()
   const { data, loading, error, reload } = useQuery<ChannelWithSettings[]>(
     () => (previewMode ? Promise.resolve([]) : listChannels()),
     [previewMode],
@@ -34,6 +37,78 @@ export function ChannelsSection() {
   const [formState, setFormState] = useState<{ channel: ChannelWithSettings | null } | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<ChannelWithSettings | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const [oauthBusy, setOauthBusy] = useState(false)
+  const [oauthNotice, setOauthNotice] = useState<{
+    tone: 'success' | 'warning' | 'danger'
+    title: string
+    message: string
+  } | null>(null)
+
+  useEffect(() => {
+    const result = searchParams.get('youtube')
+    if (!result) return
+    if (result === 'connected') {
+      const channelAction = searchParams.get('channel')
+      const check = searchParams.get('check')
+      const importMessage =
+        channelAction === 'updated'
+          ? 'Os dados do canal já cadastrado foram atualizados com as informações reais do YouTube (canal próprio).'
+          : 'O canal próprio foi cadastrado automaticamente com os dados reais do YouTube.'
+      if (check === 'ok') {
+        setOauthNotice({
+          tone: 'success',
+          title: 'Canal do YouTube conectado',
+          message: `${importMessage} A consulta de verificação à YouTube Analytics API foi concluída com sucesso.`,
+        })
+      } else {
+        setOauthNotice({
+          tone: 'warning',
+          title: 'Canal do YouTube importado com alerta',
+          message: `${importMessage} A consulta de verificação à YouTube Analytics API falhou; verifique o status em Integrações e use "Testar consulta".`,
+        })
+      }
+    } else {
+      const reason = searchParams.get('reason')
+      const messages: Record<string, string> = {
+        channel_not_found: 'A conta Google autorizada não possui um canal do YouTube vinculado.',
+        channel_lookup_failed:
+          'Não foi possível consultar os dados do canal na YouTube Data API v3. Verifique se a API está habilitada no Google Cloud.',
+        channel_save_failed:
+          'O canal foi autorizado, mas não foi possível salvá-lo em Meus Canais. Tente conectar novamente.',
+        access_denied: 'A autorização foi cancelada na tela do Google.',
+      }
+      setOauthNotice({
+        tone: 'danger',
+        title: 'Não foi possível conectar o canal do YouTube',
+        message:
+          (reason && messages[reason]) ||
+          'Falha ao concluir a conexão do canal. Tente novamente.',
+      })
+    }
+    const next = new URLSearchParams(searchParams)
+    next.delete('youtube')
+    next.delete('channel')
+    next.delete('check')
+    next.delete('reason')
+    setSearchParams(next, { replace: true })
+    reload()
+  }, [searchParams, setSearchParams, reload])
+
+  const handleConnectYouTube = async () => {
+    setOauthBusy(true)
+    setOauthNotice(null)
+    try {
+      const { authUrl } = await startYouTubeOAuth(window.location.origin)
+      window.location.assign(authUrl)
+    } catch (connectError) {
+      setOauthBusy(false)
+      toast({
+        tone: 'error',
+        title: 'Não foi possível iniciar a conexão com o YouTube',
+        description: getErrorMessage(connectError),
+      })
+    }
+  }
 
   const channels = data ?? []
   const counts: Record<FilterValue, number> = {
@@ -65,6 +140,12 @@ export function ChannelsSection() {
 
   return (
     <div className="space-y-5">
+      {oauthNotice ? (
+        <Alert tone={oauthNotice.tone} title={oauthNotice.title}>
+          {oauthNotice.message}
+        </Alert>
+      ) : null}
+
       {error ? (
         <Alert tone="danger" title="Erro ao carregar canais">
           {error}
@@ -92,7 +173,7 @@ export function ChannelsSection() {
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="secondary"
             size="icon"
@@ -104,13 +185,32 @@ export function ChannelsSection() {
             {!loading ? <RefreshCw className="h-4 w-4" aria-hidden /> : null}
           </Button>
           <Button
+            variant="secondary"
             size="sm"
             onClick={openCreate}
             disabled={previewMode}
-            title={previewMode ? 'Disponível com sessão autenticada' : undefined}
+            title={
+              previewMode
+                ? 'Disponível com sessão autenticada'
+                : 'Cadastro manual para canais concorrentes e de referência'
+            }
           >
             <Plus className="h-4 w-4" aria-hidden />
             Novo canal
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => void handleConnectYouTube()}
+            loading={oauthBusy}
+            disabled={previewMode || oauthBusy}
+            title={
+              previewMode
+                ? 'Disponível com sessão autenticada'
+                : 'Conectar via OAuth e importar automaticamente o canal próprio'
+            }
+          >
+            {!oauthBusy ? <MonitorPlay className="h-4 w-4" aria-hidden /> : null}
+            Conectar meu canal do YouTube
           </Button>
         </div>
       </div>
@@ -121,12 +221,22 @@ export function ChannelsSection() {
         <EmptyState
           icon={Tv}
           title="Nenhum canal cadastrado"
-          description="Cadastre seu canal e canais de referência do seu nicho. Cada canal guarda identidade, público-alvo, pilares de conteúdo, tom de voz e metas próprias."
+          description="Conecte seu canal próprio pelo Google para importar nome, ID, handle, URL, descrição e thumbnail automaticamente — ou cadastre manualmente canais concorrentes e de referência."
           action={
-            <Button onClick={openCreate} disabled={previewMode}>
-              <Plus className="h-4 w-4" aria-hidden />
-              Cadastrar primeiro canal
-            </Button>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button
+                onClick={() => void handleConnectYouTube()}
+                loading={oauthBusy}
+                disabled={previewMode || oauthBusy}
+              >
+                {!oauthBusy ? <MonitorPlay className="h-4 w-4" aria-hidden /> : null}
+                Conectar meu canal do YouTube
+              </Button>
+              <Button variant="secondary" onClick={openCreate} disabled={previewMode}>
+                <Plus className="h-4 w-4" aria-hidden />
+                Cadastrar canal concorrente
+              </Button>
+            </div>
           }
         />
       ) : filtered.length === 0 ? (
