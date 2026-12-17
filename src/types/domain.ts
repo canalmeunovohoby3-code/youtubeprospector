@@ -47,6 +47,7 @@ export type KeyTestStatus =
   | 'rate_limited'
   | 'unavailable'
   | 'not_configured'
+  | 'configuration_error'
 
 export type KeyTestResult = {
   status: KeyTestStatus
@@ -61,6 +62,17 @@ export type FirecrawlKeyInfo = {
   source: KeySource
 }
 
+export type YouTubeAnalyticsConnection = {
+  connected: boolean
+  channelId: string | null
+  channelTitle: string | null
+  channelThumbnailUrl: string | null
+  connectedAt: string | null
+  lastCheckedAt: string | null
+  lastCheckOk: boolean | null
+  lastCheckMessage: string | null
+}
+
 export type IntegrationStatusResponse = {
   providers: {
     deepseek: { configured: boolean; model: string; source: KeySource }
@@ -70,8 +82,17 @@ export type IntegrationStatusResponse = {
       totalKeys: number
       keys: FirecrawlKeyInfo[]
     }
-    youtube_data: { configured: boolean }
-    youtube_analytics: { configured: boolean; oauthReady: boolean }
+    youtube_data: { configured: boolean; source: KeySource }
+    youtube_analytics: {
+      configured: boolean
+      oauthReady: boolean
+      fields: {
+        clientId: { configured: boolean; source: KeySource }
+        clientSecret: { configured: boolean; source: KeySource }
+        refreshToken: { configured: boolean; source: KeySource }
+      }
+      connection: YouTubeAnalyticsConnection
+    }
   }
   vaultAvailable?: boolean
   serverTime: string

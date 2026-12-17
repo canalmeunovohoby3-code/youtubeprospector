@@ -9,13 +9,14 @@ import { StatusDot } from '@/components/ui/Badge'
 
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { configured, previewMode } = useAuth()
+  const connected = configured && !previewMode
 
   return (
     <>
       {open ? (
         <button
           type="button"
-          className="fixed inset-0 z-40 cursor-default bg-abyss-950/70 backdrop-blur-sm lg:hidden"
+          className="fixed inset-0 z-40 cursor-default bg-scrim/70 backdrop-blur-sm lg:hidden"
           onClick={onClose}
           aria-label="Fechar menu de navegação"
         />
@@ -32,7 +33,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
           <button
             type="button"
             onClick={onClose}
-            className="cursor-pointer rounded-lg p-1.5 text-muted transition hover:bg-white/[0.05] hover:text-ink lg:hidden"
+            className="cursor-pointer rounded-lg p-1.5 text-muted transition hover:bg-overlay-3 hover:text-ink lg:hidden"
             aria-label="Fechar menu"
           >
             <X className="h-4 w-4" aria-hidden />
@@ -60,7 +61,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                               'group relative flex items-center gap-3 rounded-xl border px-3 py-2.5 text-[13.5px] font-medium transition-all duration-150',
                               isActive
                                 ? 'border-brand-400/20 bg-gradient-to-r from-brand-600/25 via-brand-500/10 to-transparent text-ink'
-                                : 'border-transparent text-muted hover:bg-white/[0.04] hover:text-ink-soft',
+                                : 'border-transparent text-muted hover:bg-overlay-2 hover:text-ink-soft',
                             )
                           }
                         >
@@ -106,8 +107,8 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                     cn(
                       'flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors',
                       isActive
-                        ? 'bg-white/[0.04] text-ink-soft'
-                        : 'text-muted hover:bg-white/[0.03] hover:text-ink-soft',
+                        ? 'bg-overlay-2 text-ink-soft'
+                        : 'text-muted hover:bg-overlay-1 hover:text-ink-soft',
                     )
                   }
                 >
@@ -135,12 +136,14 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
               <span className="font-mono text-[10px] text-faint">v{APP_VERSION}</span>
             </div>
             <div className="mt-2.5 flex items-center gap-2 text-[11px] text-muted">
-              <StatusDot tone={configured ? 'success' : previewMode ? 'warning' : 'danger'} />
-              {configured
+              <StatusDot tone={connected ? 'success' : configured || previewMode ? 'warning' : 'danger'} />
+              {connected
                 ? 'Supabase conectado'
-                : previewMode
-                  ? 'Visualização local'
-                  : 'Supabase pendente'}
+                : configured
+                  ? 'Acesso direto · sem sessão'
+                  : previewMode
+                    ? 'Visualização local'
+                    : 'Supabase pendente'}
             </div>
           </div>
         </div>

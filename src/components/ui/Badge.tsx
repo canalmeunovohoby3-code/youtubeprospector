@@ -8,7 +8,7 @@ const toneClasses: Record<BadgeTone, string> = {
   success: 'border-success/25 bg-success/10 text-success',
   warning: 'border-warning/25 bg-warning/10 text-warning',
   danger: 'border-danger/25 bg-danger/10 text-danger',
-  neutral: 'border-line-strong bg-white/[0.04] text-muted',
+  neutral: 'border-line-strong bg-overlay-2 text-muted',
 }
 
 type BadgeProps = ComponentProps<'span'> & {

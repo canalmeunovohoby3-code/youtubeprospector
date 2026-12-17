@@ -81,7 +81,7 @@ export function ChannelsSection() {
               className={cn(
                 'cursor-pointer rounded-lg px-3 py-1.5 text-xs font-medium transition',
                 filter === item.value
-                  ? 'bg-brand-500/15 text-brand-100 shadow-[inset_0_0_0_1px_rgba(89,166,255,0.25)]'
+                  ? 'bg-brand-500/15 text-brand-100 shadow-[var(--shadow-filter)]'
                   : 'text-muted hover:text-ink-soft',
               )}
             >
@@ -107,7 +107,7 @@ export function ChannelsSection() {
             size="sm"
             onClick={openCreate}
             disabled={previewMode}
-            title={previewMode ? 'Disponível após conectar o Supabase' : undefined}
+            title={previewMode ? 'Disponível com sessão autenticada' : undefined}
           >
             <Plus className="h-4 w-4" aria-hidden />
             Novo canal

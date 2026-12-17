@@ -9,7 +9,8 @@ import {
   sanitizeErrorMessage,
 } from '../_shared/http.ts'
 import { getAdminClientOrNull, getVaultStatus } from '../_shared/secrets.ts'
-import { getYoutubeAnalyticsStatus, isYouTubeDataConfigured } from '../_shared/youtube.ts'
+import { getYouTubeDataKeyStatus, getYoutubeAnalyticsStatus } from '../_shared/youtube.ts'
+import { parseConnectionSettings } from '../_shared/youtubeOAuth.ts'
 
 /**
  * Informa apenas SE cada integração está configurada no servidor e a origem
@@ -23,13 +24,24 @@ Deno.serve(async (req) => {
   }
 
   try {
-    await requireUser(req)
+    const auth = await requireUser(req)
 
     const admin = getAdminClientOrNull()
     const vault = await getVaultStatus(admin)
     const deepseek = await getDeepSeekKeyStatus(admin)
     const firecrawl = await getFirecrawlStatuses(admin)
-    const analytics = getYoutubeAnalyticsStatus()
+    const youtubeData = await getYouTubeDataKeyStatus(admin)
+    const youtubeAnalytics = await getYoutubeAnalyticsStatus(admin)
+
+    const { data: youtubeConfig } = await auth.client
+      .from('integration_configs')
+      .select('settings')
+      .eq('provider', 'youtube_analytics')
+      .maybeSingle()
+    const youtubeConnection = parseConnectionSettings(
+      youtubeConfig?.settings ?? null,
+      youtubeAnalytics.fields.refreshToken.configured,
+    )
 
     return jsonResponse({
       providers: {
@@ -45,11 +57,12 @@ Deno.serve(async (req) => {
           keys: firecrawl.keys,
         },
         youtube_data: {
-          configured: isYouTubeDataConfigured(),
+          configured: youtubeData.configured,
+          source: youtubeData.source,
         },
         youtube_analytics: {
-          configured: analytics.configured,
-          oauthReady: analytics.oauthReady,
+          ...youtubeAnalytics,
+          connection: youtubeConnection,
         },
       },
       vaultAvailable: vault.available,

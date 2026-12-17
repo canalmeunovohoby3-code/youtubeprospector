@@ -157,7 +157,7 @@ export function applyFirecrawlTestHealth(index: number, result: KeyTestResult): 
     keyHealth.delete(index)
     return
   }
-  if (result.status === 'not_configured') return
+  if (result.status === 'not_configured' || result.status === 'configuration_error') return
   const kind: FailureKind =
     result.status === 'invalid'
       ? 'invalid'
@@ -250,6 +250,18 @@ function extractErrorMessage(payload: Record<string, unknown> | null): string | 
   return null
 }
 
+const NON_RETRYABLE_ENDPOINT_PATTERN =
+  /deprecated|discontinued|no longer (supported|available)|sunset|has been removed|use \/v\d|invalid endpoint|unknown endpoint|endpoint not found|misconfigur|not configured|not enabled|not supported|unsupported endpoint|configuration error/i
+
+/**
+ * Erros de endpoint descontinuado, rota inválida ou configuração não são
+ * específicos de uma chave: rotacionar entre as seis contas seria inútil.
+ */
+function isNonRetryableError(status: number, message: string | null): boolean {
+  if (status === 404 || status === 405 || status === 410 || status === 422) return true
+  return NON_RETRYABLE_ENDPOINT_PATTERN.test(message ?? '')
+}
+
 function classifyHttpFailure(status: number, message: string | null): FailureKind | null {
   const lower = (message ?? '').toLowerCase()
   const creditSignal =
@@ -261,10 +273,19 @@ function classifyHttpFailure(status: number, message: string | null): FailureKin
 
   if (status === 401) return 'invalid'
   if (status === 402) return 'credit_exhausted'
+  if (isNonRetryableError(status, message)) return null
   if (status === 403) return creditSignal ? 'credit_exhausted' : 'invalid'
   if (status === 429) return 'rate_limited'
   if (status === 408 || status >= 500) return 'unavailable'
   if (status === 400 && creditSignal) return 'credit_exhausted'
+  return null
+}
+
+function parseCreditValue(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) {
+    return Number(value)
+  }
   return null
 }
 
@@ -359,13 +380,24 @@ export async function firecrawlRequest<T>(
     const failureKind = classifyHttpFailure(result.status, apiMessage)
 
     if (!failureKind) {
-      // Erro de requisição (4xx não relacionado à conta): não rotaciona.
+      // Erro de requisição, configuração ou endpoint descontinuado: não é
+      // específico da chave, então não rotaciona nem marca cooldown.
+      const configurationError = isNonRetryableError(result.status, apiMessage)
       throw new HttpError(
-        apiMessage
-          ? `Requisição inválida para o Firecrawl: ${apiMessage}`
-          : `O Firecrawl rejeitou a requisição (HTTP ${result.status}).`,
-        result.status === 404 ? 404 : 400,
-        { keyIndex: entry.index, status: result.status },
+        configurationError
+          ? `Firecrawl: erro de configuração ou endpoint inválido/descontinuado${
+              apiMessage ? ` — ${apiMessage}` : ` (HTTP ${result.status})`
+            }. Nenhuma outra chave foi tentada.`
+          : apiMessage
+            ? `Requisição inválida para o Firecrawl: ${apiMessage}`
+            : `O Firecrawl rejeitou a requisição (HTTP ${result.status}).`,
+        result.status === 404 ? 404 : result.status === 410 ? 410 : 400,
+        {
+          keyIndex: entry.index,
+          status: result.status,
+          nonRetryable: true,
+          configurationError,
+        },
       )
     }
 
@@ -406,12 +438,12 @@ export async function firecrawlRequest<T>(
 
 /**
  * Testa uma conta Firecrawl específica consultando o uso de créditos
- * (GET /v1/team/credit-usage — não consome créditos).
+ * (GET /v2/team/credit-usage — não consome créditos).
  */
 export async function probeFirecrawlKey(apiKey: string): Promise<KeyTestResult> {
   const result = await httpRequest(
     'GET',
-    '/v1/team/credit-usage',
+    '/v2/team/credit-usage',
     apiKey,
     undefined,
     PROBE_TIMEOUT_MS,
@@ -443,13 +475,10 @@ export async function probeFirecrawlKey(apiKey: string): Promise<KeyTestResult> 
       rawData && typeof rawData === 'object' && !Array.isArray(rawData)
         ? (rawData as Record<string, unknown>)
         : (result.payload ?? {})
-    const rawCredits = data.remaining_credits ?? data.remainingCredits
-    const credits =
-      typeof rawCredits === 'number' && Number.isFinite(rawCredits)
-        ? rawCredits
-        : typeof rawCredits === 'string' && rawCredits.trim() !== '' && Number.isFinite(Number(rawCredits))
-          ? Number(rawCredits)
-          : null
+    const rawCredits = data.remainingCredits ?? data.remaining_credits
+    const rawPlanCredits = data.planCredits ?? data.plan_credits
+    const credits = parseCreditValue(rawCredits)
+    const planCredits = parseCreditValue(rawPlanCredits)
 
     return {
       status: 'ok',
@@ -458,23 +487,39 @@ export async function probeFirecrawlKey(apiKey: string): Promise<KeyTestResult> 
           ? `Conexão com o Firecrawl estabelecida. Créditos restantes: ${credits}.`
           : 'Conexão com o Firecrawl estabelecida.',
       httpStatus: result.status,
-      details: { remainingCredits: credits },
+      details: { remainingCredits: credits, planCredits },
     }
   }
 
-  if (
+  const lowerMessage = (apiMessage ?? '').toLowerCase()
+  const missingCreditInfo =
     result.status === 404 &&
-    (apiMessage ?? '').toLowerCase().includes('credit usage')
-  ) {
+    (lowerMessage.includes('could not find credit usage') ||
+      lowerMessage.includes('credit usage information'))
+  if (missingCreditInfo && !NON_RETRYABLE_ENDPOINT_PATTERN.test(lowerMessage)) {
     return {
       status: 'ok',
       message: 'Conexão estabelecida. O Firecrawl não retornou dados de créditos para esta conta.',
       httpStatus: 404,
-      details: { remainingCredits: null },
+      details: { remainingCredits: null, planCredits: null },
     }
   }
 
   const failureKind = classifyHttpFailure(result.status, apiMessage)
+  if (!failureKind) {
+    const configurationError = isNonRetryableError(result.status, apiMessage)
+    return {
+      status: 'configuration_error',
+      message: configurationError
+        ? apiMessage
+          ? `Erro de configuração do Firecrawl: ${apiMessage}`
+          : `Firecrawl retornou erro de configuração ou endpoint inválido/descontinuado (HTTP ${result.status}).`
+        : apiMessage
+          ? `Resposta inesperada do Firecrawl: ${apiMessage}`
+          : `Resposta inesperada do Firecrawl (HTTP ${result.status}).`,
+      httpStatus: result.status,
+    }
+  }
   if (failureKind === 'invalid') {
     return {
       status: 'invalid',

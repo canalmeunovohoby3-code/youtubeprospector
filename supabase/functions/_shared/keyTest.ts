@@ -5,6 +5,7 @@ export type KeyTestStatus =
   | 'rate_limited'
   | 'unavailable'
   | 'not_configured'
+  | 'configuration_error'
 
 export type KeyTestResult = {
   status: KeyTestStatus

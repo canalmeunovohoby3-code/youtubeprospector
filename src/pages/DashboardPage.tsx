@@ -30,6 +30,7 @@ import { LoadingState } from '@/components/ui/Spinner'
 import { StatCard } from '@/components/ui/StatCard'
 import { useQuery } from '@/hooks/useQuery'
 import { useAuth } from '@/hooks/useAuth'
+import { useTheme } from '@/hooks/useTheme'
 import { projectStatusMeta } from '@/lib/labels'
 import { formatRelativeTime } from '@/lib/utils'
 import { getDashboardData, type DashboardData } from '@/services/supabase/dashboard'
@@ -57,8 +58,35 @@ function logDetailTitle(log: OperationLog): string | null {
   return null
 }
 
+const chartPalettes = {
+  dark: {
+    grid: '#1a2947',
+    tick: '#8699b9',
+    axis: '#1a2947',
+    cursorFill: 'rgba(59, 130, 246, 0.08)',
+    tooltipBg: '#0b1426',
+    tooltipBorder: '1px solid #253a63',
+    tooltipText: '#eaf1ff',
+    tooltipLabel: '#8ec5ff',
+    bar: '#3b82f6',
+  },
+  light: {
+    grid: '#e2e8f0',
+    tick: '#475569',
+    axis: '#cbd5e1',
+    cursorFill: 'rgba(37, 99, 235, 0.07)',
+    tooltipBg: '#ffffff',
+    tooltipBorder: '1px solid #cbd5e1',
+    tooltipText: '#0f172a',
+    tooltipLabel: '#1d4ed8',
+    bar: '#2563eb',
+  },
+} as const
+
 export function DashboardPage() {
   const { configured, previewMode, user } = useAuth()
+  const { theme } = useTheme()
+  const chart = chartPalettes[theme]
   const { data, loading, error, reload } = useQuery<DashboardData | null>(
     () => (previewMode ? Promise.resolve(null) : getDashboardData()),
     [previewMode],
@@ -135,7 +163,7 @@ export function DashboardPage() {
           value={displayValue(counts?.channels)}
           hint={
             previewMode
-              ? 'Disponível com o Supabase conectado'
+              ? 'Disponível com sessão autenticada'
               : counts
                 ? `${counts.ownedChannels} próprio(s) · ${counts.competitorChannels} concorrente(s)`
                 : 'Carregando…'
@@ -148,7 +176,7 @@ export function DashboardPage() {
           value={displayValue(counts?.projects)}
           hint={
             previewMode
-              ? 'Disponível com o Supabase conectado'
+              ? 'Disponível com sessão autenticada'
               : counts && counts.projects > 0
                 ? `${pipelineEntries.length} etapa(s) do pipeline em uso`
                 : 'Nenhum projeto criado ainda'
@@ -161,7 +189,7 @@ export function DashboardPage() {
           value={displayValue(counts?.ideas)}
           hint={
             previewMode
-              ? 'Disponível com o Supabase conectado'
+              ? 'Disponível com sessão autenticada'
               : counts && counts.ideas > 0
                 ? 'No Laboratório de Ideias'
                 : 'Nenhuma ideia registrada ainda'
@@ -174,7 +202,7 @@ export function DashboardPage() {
           value={displayValue(counts?.scripts)}
           hint={
             previewMode
-              ? 'Disponível com o Supabase conectado'
+              ? 'Disponível com sessão autenticada'
               : counts && counts.scripts > 0
                 ? 'Roteiros vinculados aos projetos'
                 : 'Produção de roteiros chega na Fase 2'
@@ -214,32 +242,32 @@ export function DashboardPage() {
               <div className="h-[240px] w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={activity} margin={{ top: 8, right: 4, left: -18, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#1a2947" vertical={false} />
+                    <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} vertical={false} />
                     <XAxis
                       dataKey="label"
-                      tick={{ fill: '#8699b9', fontSize: 11 }}
-                      axisLine={{ stroke: '#1a2947' }}
+                      tick={{ fill: chart.tick, fontSize: 11 }}
+                      axisLine={{ stroke: chart.axis }}
                       tickLine={false}
                     />
                     <YAxis
                       allowDecimals={false}
-                      tick={{ fill: '#8699b9', fontSize: 11 }}
+                      tick={{ fill: chart.tick, fontSize: 11 }}
                       axisLine={false}
                       tickLine={false}
                     />
                     <Tooltip
-                      cursor={{ fill: 'rgba(59, 130, 246, 0.08)' }}
+                      cursor={{ fill: chart.cursorFill }}
                       contentStyle={{
-                        background: '#0b1426',
-                        border: '1px solid #253a63',
+                        background: chart.tooltipBg,
+                        border: chart.tooltipBorder,
                         borderRadius: 12,
                         fontSize: 12,
-                        color: '#eaf1ff',
+                        color: chart.tooltipText,
                       }}
-                      labelStyle={{ color: '#8ec5ff', marginBottom: 4 }}
+                      labelStyle={{ color: chart.tooltipLabel, marginBottom: 4 }}
                       formatter={(value) => [`${value} operação(ões)`, 'Atividade']}
                     />
-                    <Bar dataKey="count" fill="#3b82f6" radius={[6, 6, 0, 0]} maxBarSize={38} />
+                    <Bar dataKey="count" fill={chart.bar} radius={[6, 6, 0, 0]} maxBarSize={38} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>

@@ -4,6 +4,7 @@ import { findNavItem } from '@/config/navigation'
 import { useAuth } from '@/hooks/useAuth'
 import { cn, getInitials } from '@/lib/utils'
 import { Badge } from '@/components/ui/Badge'
+import { ThemeToggle } from '@/components/ui/ThemeToggle'
 
 export function Header({ onOpenSidebar }: { onOpenSidebar: () => void }) {
   const location = useLocation()
@@ -17,7 +18,7 @@ export function Header({ onOpenSidebar }: { onOpenSidebar: () => void }) {
         <button
           type="button"
           onClick={onOpenSidebar}
-          className="cursor-pointer rounded-lg border border-line p-2 text-muted transition hover:bg-white/[0.05] hover:text-ink lg:hidden"
+          className="cursor-pointer rounded-lg border border-line p-2 text-muted transition hover:bg-overlay-3 hover:text-ink lg:hidden"
           aria-label="Abrir menu de navegação"
         >
           <Menu className="h-4 w-4" aria-hidden />
@@ -33,15 +34,21 @@ export function Header({ onOpenSidebar }: { onOpenSidebar: () => void }) {
       </div>
 
       <div className="flex items-center gap-2 sm:gap-3">
-        {previewMode ? (
-          <Badge tone="warning" className="hidden sm:inline-flex">
-            <Eye className="h-3 w-3" aria-hidden />
-            Visualização local
-          </Badge>
-        ) : configured ? (
+        <ThemeToggle />
+        {configured && user ? (
           <Badge tone="success" className="hidden sm:inline-flex">
             <ShieldCheck className="h-3 w-3" aria-hidden />
             Sessão privada
+          </Badge>
+        ) : configured && previewMode ? (
+          <Badge tone="warning" className="hidden sm:inline-flex">
+            <Eye className="h-3 w-3" aria-hidden />
+            Acesso direto
+          </Badge>
+        ) : previewMode ? (
+          <Badge tone="warning" className="hidden sm:inline-flex">
+            <Eye className="h-3 w-3" aria-hidden />
+            Visualização local
           </Badge>
         ) : null}
 

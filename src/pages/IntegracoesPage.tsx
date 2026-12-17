@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
   BarChart3,
   BrainCircuit,
@@ -11,29 +12,34 @@ import {
   MonitorPlay,
   RefreshCw,
   Save,
-  ShieldCheck,
   Trash2,
   XCircle,
-  type LucideIcon,
 } from 'lucide-react'
 import { Alert } from '@/components/ui/Alert'
 import { Badge, type BadgeTone } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Checkbox, Field, Input, Select } from '@/components/ui/Field'
+import { ConfirmDialog } from '@/components/ui/Modal'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { useToast } from '@/components/ui/useToast'
 import { useAuth } from '@/hooks/useAuth'
 import { useQuery } from '@/hooks/useQuery'
 import { deepseekModels, providerMeta } from '@/lib/labels'
-import { cn, getErrorMessage } from '@/lib/utils'
+import { cn, formatDateTime, getErrorMessage } from '@/lib/utils'
 import {
   deleteIntegrationKey,
   saveIntegrationKey,
   testIntegrationKey,
+  type YouTubeAnalyticsField,
 } from '@/services/integrations/keys'
 import { fetchIntegrationStatus } from '@/services/integrations/status'
+import {
+  disconnectYouTubeAnalytics,
+  startYouTubeOAuth,
+  testYouTubeAnalytics,
+} from '@/services/integrations/youtubeOAuth'
 import { listIntegrationConfigs, upsertIntegrationConfig } from '@/services/supabase/integrations'
 import type {
   IntegrationConfig,
@@ -45,6 +51,58 @@ import type {
 
 const FIRECRAWL_ACCOUNTS = 6
 type KeyAction = 'save' | 'test' | 'delete'
+type OAuthAction = 'start' | 'test' | 'disconnect'
+
+const OAUTH_ERROR_MESSAGES: Record<string, string> = {
+  access_denied: 'A autorização foi cancelada na tela do Google.',
+  invalid_state: 'O state OAuth era inválido ou expirou. Inicie a conexão novamente.',
+  missing_code: 'O Google não retornou o código de autorização.',
+  not_configured: 'As credenciais OAuth do Google não estão configuradas corretamente no servidor.',
+  token_exchange_failed: 'Não foi possível trocar o código de autorização por tokens no Google.',
+  missing_refresh_token:
+    'O Google não retornou um refresh token. Verifique a configuração do cliente OAuth e tente novamente.',
+  save_failed: 'Não foi possível salvar as credenciais no servidor.',
+  server_unavailable: 'Armazenamento seguro indisponível no servidor.',
+  authorization_failed: 'A autorização no Google falhou ou foi revogada.',
+  callback_failed: 'Erro interno ao concluir a autorização do YouTube.',
+}
+
+function oauthErrorMessage(reason: string | null): string {
+  return (
+    (reason && OAUTH_ERROR_MESSAGES[reason]) ||
+    'Falha ao conectar o canal do YouTube. Tente novamente.'
+  )
+}
+
+const ANALYTICS_FIELDS: Array<{
+  field: YouTubeAnalyticsField
+  statusKey: 'clientId' | 'clientSecret' | 'refreshToken'
+  label: string
+  placeholder: string
+  envName: string
+}> = [
+  {
+    field: 'client_id',
+    statusKey: 'clientId',
+    label: 'OAuth Client ID',
+    placeholder: 'xxxxxxxx.apps.googleusercontent.com',
+    envName: 'YOUTUBE_OAUTH_CLIENT_ID',
+  },
+  {
+    field: 'client_secret',
+    statusKey: 'clientSecret',
+    label: 'OAuth Client Secret',
+    placeholder: 'GOCSPX-...',
+    envName: 'YOUTUBE_OAUTH_CLIENT_SECRET',
+  },
+  {
+    field: 'refresh_token',
+    statusKey: 'refreshToken',
+    label: 'OAuth Refresh Token',
+    placeholder: '1//...',
+    envName: 'YOUTUBE_OAUTH_REFRESH_TOKEN',
+  },
+]
 
 const testTone: Record<KeyTestStatus, BadgeTone> = {
   ok: 'success',
@@ -53,6 +111,7 @@ const testTone: Record<KeyTestStatus, BadgeTone> = {
   rate_limited: 'warning',
   unavailable: 'warning',
   not_configured: 'neutral',
+  configuration_error: 'warning',
 }
 
 const testLabel: Record<KeyTestStatus, string> = {
@@ -62,14 +121,15 @@ const testLabel: Record<KeyTestStatus, string> = {
   rate_limited: 'Limite atingido',
   unavailable: 'Indisponível',
   not_configured: 'Não configurada',
+  configuration_error: 'Erro de configuração',
 }
 
 const resultContainer: Record<BadgeTone, string> = {
-  success: 'border-success/25 bg-success/[0.07] text-emerald-100',
-  danger: 'border-danger/25 bg-danger/[0.08] text-red-100',
-  warning: 'border-warning/25 bg-warning/[0.07] text-amber-100',
+  success: 'border-success/25 bg-success/[0.07] text-success-ink',
+  danger: 'border-danger/25 bg-danger/[0.08] text-danger-ink',
+  warning: 'border-warning/25 bg-warning/[0.07] text-warning-ink',
   brand: 'border-brand-400/25 bg-brand-500/[0.07] text-brand-100',
-  neutral: 'border-line-strong bg-white/[0.03] text-muted',
+  neutral: 'border-line-strong bg-overlay-1 text-muted',
 }
 
 const quickMessages: Record<KeyTestStatus, string> = {
@@ -79,11 +139,13 @@ const quickMessages: Record<KeyTestStatus, string> = {
   rate_limited: 'Limite de requisições atingido',
   unavailable: 'Provedor indisponível no momento',
   not_configured: 'Nenhuma chave configurada',
+  configuration_error: 'Endpoint ou configuração inválida (sem rotação de chaves)',
 }
 
 export function IntegracoesPage() {
   const { configured, previewMode, user } = useAuth()
   const toast = useToast()
+  const [searchParams, setSearchParams] = useSearchParams()
 
   const [status, setStatus] = useState<IntegrationStatusResponse | null>(null)
   const [statusError, setStatusError] = useState<string | null>(null)
@@ -110,6 +172,45 @@ export function IntegracoesPage() {
   useEffect(() => {
     void checkStatus()
   }, [checkStatus])
+
+  const [oauthNotice, setOauthNotice] = useState<{
+    tone: 'success' | 'warning' | 'danger'
+    title: string
+    message: string
+  } | null>(null)
+
+  useEffect(() => {
+    const result = searchParams.get('youtube')
+    if (!result) return
+    if (result === 'connected') {
+      if (searchParams.get('check') === 'ok') {
+        setOauthNotice({
+          tone: 'success',
+          title: 'Canal do YouTube conectado',
+          message: 'Autorização concluída e consulta de teste à YouTube Analytics API realizada com sucesso.',
+        })
+      } else {
+        setOauthNotice({
+          tone: 'warning',
+          title: 'Canal conectado com alerta',
+          message:
+            'A autorização foi salva, mas a consulta de teste falhou. Verifique se a YouTube Analytics API está habilitada no Google Cloud e use "Testar consulta".',
+        })
+      }
+    } else {
+      setOauthNotice({
+        tone: 'danger',
+        title: 'Não foi possível conectar o canal do YouTube',
+        message: oauthErrorMessage(searchParams.get('reason')),
+      })
+    }
+    const next = new URLSearchParams(searchParams)
+    next.delete('youtube')
+    next.delete('reason')
+    next.delete('check')
+    setSearchParams(next, { replace: true })
+    void checkStatus()
+  }, [searchParams, setSearchParams, checkStatus])
 
   const configsQuery = useQuery<IntegrationConfig[]>(
     () => (previewMode ? Promise.resolve([]) : listIntegrationConfigs()),
@@ -304,22 +405,245 @@ export function IntegracoesPage() {
     }
   }
 
-  const statusUnknown = !status
+  // ---------------------------------------------------------------------------
+  // YouTube Data API v3
+  // ---------------------------------------------------------------------------
+  const [youtubeInput, setYoutubeInput] = useState('')
+  const [youtubeBusy, setYoutubeBusy] = useState<KeyAction | null>(null)
+  const [youtubeTest, setYoutubeTest] = useState<KeyTestResult | null>(null)
 
-  const secondaryProviders: {
-    key: 'youtube_data' | 'youtube_analytics'
-    icon: LucideIcon
-  }[] = [
-    { key: 'youtube_data', icon: MonitorPlay },
-    { key: 'youtube_analytics', icon: BarChart3 },
-  ]
+  const youtubeStatus = status?.providers.youtube_data
+  const youtubeSource = youtubeStatus?.source ?? null
+
+  const handleYouTubeSave = async () => {
+    const value = youtubeInput.trim()
+    if (!value) {
+      toast({ tone: 'error', title: 'Informe a chave da YouTube Data API v3.' })
+      return
+    }
+    setYoutubeBusy('save')
+    try {
+      await saveIntegrationKey({ provider: 'youtube_data', value })
+      setYoutubeInput('')
+      setYoutubeTest(null)
+      await checkStatus()
+      const tested = await testIntegrationKey({ provider: 'youtube_data' })
+      setYoutubeTest(tested.result)
+      if (tested.result.status === 'ok') {
+        toast({
+          tone: 'success',
+          title: 'Chave da YouTube Data API salva e testada',
+          description: 'Conexão estabelecida com a YouTube Data API v3.',
+        })
+      } else {
+        toast({
+          tone: 'error',
+          title: 'Chave salva, mas o teste falhou',
+          description: tested.result.message,
+        })
+      }
+    } catch (error) {
+      toast({
+        tone: 'error',
+        title: 'Não foi possível salvar a chave da YouTube Data API',
+        description: getErrorMessage(error),
+      })
+    } finally {
+      setYoutubeBusy(null)
+    }
+  }
+
+  const handleYouTubeTest = async () => {
+    setYoutubeBusy('test')
+    try {
+      const value = youtubeInput.trim()
+      const tested = await testIntegrationKey(
+        value ? { provider: 'youtube_data', value } : { provider: 'youtube_data' },
+      )
+      setYoutubeTest(tested.result)
+      if (tested.result.status === 'not_configured') {
+        toast({
+          tone: 'info',
+          title: 'Nenhuma chave configurada',
+          description: 'Insira e salve uma chave da YouTube Data API para testar.',
+        })
+      }
+    } catch (error) {
+      toast({
+        tone: 'error',
+        title: 'Não foi possível testar a YouTube Data API',
+        description: getErrorMessage(error),
+      })
+    } finally {
+      setYoutubeBusy(null)
+    }
+  }
+
+  const handleYouTubeDelete = async () => {
+    setYoutubeBusy('delete')
+    try {
+      await deleteIntegrationKey({ provider: 'youtube_data' })
+      setYoutubeTest(null)
+      setYoutubeInput('')
+      await checkStatus()
+      toast({ tone: 'success', title: 'Chave da YouTube Data API removida do painel' })
+    } catch (error) {
+      toast({
+        tone: 'error',
+        title: 'Não foi possível remover a chave da YouTube Data API',
+        description: getErrorMessage(error),
+      })
+    } finally {
+      setYoutubeBusy(null)
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // YouTube Analytics API (OAuth 2.0)
+  // ---------------------------------------------------------------------------
+  const [analyticsInputs, setAnalyticsInputs] = useState<
+    Partial<Record<YouTubeAnalyticsField, string>>
+  >({})
+  const [analyticsBusy, setAnalyticsBusy] = useState<
+    Partial<Record<YouTubeAnalyticsField, KeyAction | null>>
+  >({})
+
+  const analyticsStatus = status?.providers.youtube_analytics
+
+  const handleAnalyticsSave = async (field: YouTubeAnalyticsField) => {
+    const value = (analyticsInputs[field] ?? '').trim()
+    if (!value) {
+      toast({ tone: 'error', title: 'Informe o valor da credencial OAuth.' })
+      return
+    }
+    setAnalyticsBusy((previous) => ({ ...previous, [field]: 'save' }))
+    try {
+      await saveIntegrationKey({ provider: 'youtube_analytics', field, value })
+      setAnalyticsInputs((previous) => ({ ...previous, [field]: '' }))
+      await checkStatus()
+      toast({
+        tone: 'success',
+        title: 'Credencial OAuth armazenada',
+        description: 'Salva com segurança no Supabase Vault para uso futuro.',
+      })
+    } catch (error) {
+      toast({
+        tone: 'error',
+        title: 'Não foi possível salvar a credencial OAuth',
+        description: getErrorMessage(error),
+      })
+    } finally {
+      setAnalyticsBusy((previous) => ({ ...previous, [field]: null }))
+    }
+  }
+
+  const handleAnalyticsDelete = async (field: YouTubeAnalyticsField) => {
+    setAnalyticsBusy((previous) => ({ ...previous, [field]: 'delete' }))
+    try {
+      await deleteIntegrationKey({ provider: 'youtube_analytics', field })
+      setAnalyticsInputs((previous) => ({ ...previous, [field]: '' }))
+      await checkStatus()
+      toast({ tone: 'success', title: 'Credencial OAuth removida do painel' })
+    } catch (error) {
+      toast({
+        tone: 'error',
+        title: 'Não foi possível remover a credencial OAuth',
+        description: getErrorMessage(error),
+      })
+    } finally {
+      setAnalyticsBusy((previous) => ({ ...previous, [field]: null }))
+    }
+  }
+
+  const [oauthBusy, setOauthBusy] = useState<OAuthAction | null>(null)
+  const [analyticsTest, setAnalyticsTest] = useState<KeyTestResult | null>(null)
+  const [disconnectOpen, setDisconnectOpen] = useState(false)
+
+  const analyticsConnection = analyticsStatus?.connection ?? {
+    connected: false,
+    channelId: null,
+    channelTitle: null,
+    channelThumbnailUrl: null,
+    connectedAt: null,
+    lastCheckedAt: null,
+    lastCheckOk: null,
+    lastCheckMessage: null,
+  }
+
+  const handleYouTubeConnect = async () => {
+    setOauthBusy('start')
+    setOauthNotice(null)
+    try {
+      const { authUrl } = await startYouTubeOAuth(window.location.origin)
+      window.location.assign(authUrl)
+    } catch (error) {
+      setOauthBusy(null)
+      toast({
+        tone: 'error',
+        title: 'Não foi possível iniciar a conexão com o YouTube',
+        description: getErrorMessage(error),
+      })
+    }
+  }
+
+  const handleYouTubeAnalyticsTest = async () => {
+    setOauthBusy('test')
+    try {
+      const { result } = await testYouTubeAnalytics()
+      setAnalyticsTest(result)
+      await checkStatus()
+      if (result.status === 'ok') {
+        toast({ tone: 'success', title: 'Consulta à YouTube Analytics API concluída' })
+      } else {
+        toast({
+          tone: 'error',
+          title: 'A consulta à YouTube Analytics API falhou',
+          description: result.message,
+        })
+      }
+    } catch (error) {
+      toast({
+        tone: 'error',
+        title: 'Não foi possível testar a YouTube Analytics API',
+        description: getErrorMessage(error),
+      })
+    } finally {
+      setOauthBusy(null)
+    }
+  }
+
+  const handleYouTubeDisconnect = async () => {
+    setOauthBusy('disconnect')
+    try {
+      await disconnectYouTubeAnalytics()
+      setAnalyticsTest(null)
+      setOauthNotice(null)
+      await checkStatus()
+      setDisconnectOpen(false)
+      toast({
+        tone: 'success',
+        title: 'Canal do YouTube desconectado',
+        description: 'Refresh token removido do Vault e autorização revogada.',
+      })
+    } catch (error) {
+      toast({
+        tone: 'error',
+        title: 'Não foi possível desconectar o canal',
+        description: getErrorMessage(error),
+      })
+    } finally {
+      setOauthBusy(null)
+    }
+  }
+
+  const statusUnknown = !status
 
   return (
     <div className="space-y-7">
       <PageHeader
         eyebrow="Sistema"
         title="Integrações"
-        description="DeepSeek como inteligência principal e Firecrawl com seis contas em rotação automática. As chaves ficam armazenadas no servidor (Supabase Vault) e nunca são devolvidas ao navegador."
+        description="DeepSeek como inteligência principal, Firecrawl com seis contas em rotação automática e YouTube (Data API v3 e Analytics via OAuth 2.0). As chaves e tokens ficam armazenados no servidor (Supabase Vault) e nunca são devolvidos ao navegador."
         actions={
           <Button
             variant="secondary"
@@ -334,6 +658,12 @@ export function IntegracoesPage() {
         }
       />
 
+      {oauthNotice ? (
+        <Alert tone={oauthNotice.tone} title={oauthNotice.title}>
+          {oauthNotice.message}
+        </Alert>
+      ) : null}
+
       {statusError ? (
         <Alert tone="danger" title="Não foi possível verificar as integrações">
           {statusError}
@@ -342,8 +672,10 @@ export function IntegracoesPage() {
 
       {status && status.vaultAvailable === false ? (
         <Alert tone="warning" title="Supabase Vault indisponível">
-          Aplique a migração <code className="text-xs">20261217000002_integration_secrets.sql</code>{' '}
-          para habilitar o armazenamento seguro de chaves pelo painel. Enquanto isso, apenas chaves
+          Aplique as migrações de segredos do Vault
+          (<code className="text-xs">20261217000002_integration_secrets.sql</code> e{' '}
+          <code className="text-xs">20261217000003_youtube_secrets.sql</code>) para habilitar o
+          armazenamento seguro de todas as chaves pelo painel. Enquanto isso, apenas chaves
           definidas via secrets do ambiente são reconhecidas.
         </Alert>
       ) : null}
@@ -646,124 +978,387 @@ export function IntegracoesPage() {
       </Card>
 
       {/* ------------------------------------------------------------------- */}
-      {/* Outras integrações + ambiente                                       */}
+      {/* YouTube Data API v3                                                 */}
       {/* ------------------------------------------------------------------- */}
-      <section className="grid gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <div>
-              <CardTitle>Outras integrações preparadas</CardTitle>
+      <Card>
+        <CardHeader>
+          <div className="flex items-start gap-4">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-brand-400/20 bg-brand-500/10 text-brand-300">
+              <MonitorPlay className="h-5 w-5" aria-hidden />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <CardTitle>{providerMeta.youtube_data.name}</CardTitle>
+                <KeyStatusBadge
+                  configured={youtubeStatus?.configured ?? false}
+                  source={youtubeSource}
+                  unknown={statusUnknown && !checking}
+                  pending={checking && statusUnknown}
+                />
+              </div>
+              <CardDescription>{providerMeta.youtube_data.role}</CardDescription>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <div className="rounded-xl border border-line bg-abyss-900/40 p-4">
+            <p className="flex items-center gap-2 text-sm font-medium text-ink-soft">
+              <KeyRound className="h-4 w-4 text-brand-300" aria-hidden />
+              API Key
+            </p>
+
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="min-w-0 flex-1">
+                <SecretInput
+                  id="youtube-api-key"
+                  ariaLabel="Chave da YouTube Data API v3"
+                  value={youtubeInput}
+                  onChange={setYoutubeInput}
+                  placeholder={
+                    youtubeStatus?.configured
+                      ? '•••••••• (chave já configurada no servidor)'
+                      : 'AIza...'
+                  }
+                  disabled={previewMode || youtubeBusy !== null}
+                />
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  onClick={() => void handleYouTubeSave()}
+                  loading={youtubeBusy === 'save'}
+                  disabled={previewMode || (youtubeBusy !== null && youtubeBusy !== 'save')}
+                >
+                  <Save className="h-3.5 w-3.5" aria-hidden />
+                  Salvar chave
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void handleYouTubeTest()}
+                  loading={youtubeBusy === 'test'}
+                  disabled={previewMode || (youtubeBusy !== null && youtubeBusy !== 'test')}
+                >
+                  Testar conexão
+                </Button>
+                {youtubeSource === 'vault' ? (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => void handleYouTubeDelete()}
+                    loading={youtubeBusy === 'delete'}
+                    disabled={previewMode || youtubeBusy !== null}
+                    className="text-faint hover:bg-danger/10 hover:text-danger"
+                    aria-label="Remover chave da YouTube Data API salva no painel"
+                    title="Remover chave salva no painel"
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden />
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+
+            <p className="mt-2 text-[11px] leading-relaxed text-faint">
+              {youtubeSource === 'env'
+                ? 'Chave atual definida em YOUTUBE_API_KEY (ambiente do servidor). Ao salvar uma chave aqui, ela passa a ter prioridade.'
+                : 'O teste faz uma chamada real à YouTube Data API v3 (videoCategories, 1 unidade de cota). Sem valor digitado, testa a chave já salva.'}
+            </p>
+
+            {youtubeTest ? <TestResultLine result={youtubeTest} className="mt-3" /> : null}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* ------------------------------------------------------------------- */}
+      {/* YouTube Analytics API — OAuth 2.0                                    */}
+      {/* ------------------------------------------------------------------- */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-start gap-4">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-brand-400/20 bg-brand-500/10 text-brand-300">
+              <BarChart3 className="h-5 w-5" aria-hidden />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <CardTitle>{providerMeta.youtube_analytics.name}</CardTitle>
+                <Badge tone="brand">OAuth 2.0</Badge>
+                {analyticsConnection.connected ? (
+                  <Badge tone="success">Conectado</Badge>
+                ) : (
+                  <Badge tone="neutral">Não conectado</Badge>
+                )}
+              </div>
               <CardDescription>
-                Estrutura preservada para as próximas fases, configurada apenas por secrets do
-                servidor.
+                {providerMeta.youtube_analytics.role} Conecte seu canal para autorizar a leitura de
+                métricas com o escopo <code className="text-[11px]">yt-analytics.readonly</code> e{' '}
+                <code className="text-[11px]">youtube.readonly</code> (identificação do canal).
               </CardDescription>
             </div>
-            <ShieldCheck className="h-4 w-4 text-faint" aria-hidden />
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {secondaryProviders.map(({ key, icon: Icon }) => {
-              const meta = providerMeta[key]
-              let badge: { label: string; tone: BadgeTone }
-              if (checking && statusUnknown) {
-                badge = { label: 'Verificando…', tone: 'neutral' }
-              } else if (statusUnknown) {
-                badge = { label: 'Não verificado', tone: 'neutral' }
-              } else if (key === 'youtube_data') {
-                badge = status?.providers.youtube_data.configured
-                  ? { label: 'Chave configurada', tone: 'success' }
-                  : { label: 'Chave ausente', tone: 'warning' }
-              } else {
-                badge = status?.providers.youtube_analytics.oauthReady
-                  ? { label: 'OAuth configurado', tone: 'success' }
-                  : { label: 'OAuth pendente', tone: 'warning' }
-              }
-              return (
-                <div
-                  key={key}
-                  className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-line bg-abyss-900/40 p-3.5"
-                >
-                  <div className="flex min-w-0 items-start gap-3">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line-strong bg-abyss-850 text-brand-300">
-                      <Icon className="h-4 w-4" aria-hidden />
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {analyticsConnection.connected ? (
+            <div className="rounded-xl border border-success/25 bg-success/[0.06] p-4">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="flex min-w-0 items-start gap-3">
+                  {analyticsConnection.channelThumbnailUrl ? (
+                    <img
+                      src={analyticsConnection.channelThumbnailUrl}
+                      alt=""
+                      className="h-11 w-11 shrink-0 rounded-xl border border-line object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line-strong bg-abyss-850 text-brand-300">
+                      <MonitorPlay className="h-5 w-5" aria-hidden />
                     </div>
-                    <div className="min-w-0">
-                      <p className="text-[13px] font-medium text-ink-soft">{meta.name}</p>
-                      <p className="mt-0.5 text-xs leading-relaxed text-muted">{meta.role}</p>
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                        {meta.envVars.map((envVar) => (
-                          <code
-                            key={envVar}
-                            className="rounded-md border border-line bg-abyss-850 px-2 py-0.5 font-mono text-[10px] text-muted"
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-semibold text-ink">
+                        {analyticsConnection.channelTitle ?? 'Canal autorizado'}
+                      </p>
+                      <Badge tone="success">Conectado</Badge>
+                    </div>
+                    {analyticsConnection.channelId ? (
+                      <p className="mt-0.5 font-mono text-[11px] text-muted">
+                        {analyticsConnection.channelId}
+                      </p>
+                    ) : null}
+                    <p className="mt-1 text-xs leading-relaxed text-muted">
+                      Conectado em {formatDateTime(analyticsConnection.connectedAt)}
+                      {analyticsConnection.lastCheckedAt
+                        ? ` · Última verificação: ${formatDateTime(analyticsConnection.lastCheckedAt)}`
+                        : ''}
+                    </p>
+                    {analyticsConnection.lastCheckMessage ? (
+                      <p className="mt-1 text-xs leading-relaxed text-muted">
+                        {analyticsConnection.lastCheckOk === false
+                          ? 'Última verificação falhou: '
+                          : 'Última verificação: '}
+                        {analyticsConnection.lastCheckMessage}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void handleYouTubeAnalyticsTest()}
+                    loading={oauthBusy === 'test'}
+                    disabled={previewMode || (oauthBusy !== null && oauthBusy !== 'test')}
+                  >
+                    {oauthBusy !== 'test' ? <RefreshCw className="h-3.5 w-3.5" aria-hidden /> : null}
+                    Testar consulta
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setDisconnectOpen(true)}
+                    disabled={previewMode || oauthBusy !== null}
+                    className="text-muted hover:bg-danger/10 hover:text-danger"
+                  >
+                    Desconectar
+                  </Button>
+                </div>
+              </div>
+              {analyticsTest ? <TestResultLine result={analyticsTest} className="mt-3" /> : null}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-line bg-abyss-900/40 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-ink-soft">Conexão do canal</p>
+                  <p className="mt-1 text-xs leading-relaxed text-muted">
+                    O consentimento do Google solicitará acesso offline (refresh token) e será
+                    vinculado à sua conta autenticada nesta plataforma.
+                  </p>
+                </div>
+                <Button
+                  onClick={() => void handleYouTubeConnect()}
+                  loading={oauthBusy === 'start'}
+                  disabled={previewMode || (oauthBusy !== null && oauthBusy !== 'start')}
+                >
+                  {oauthBusy !== 'start' ? <MonitorPlay className="h-4 w-4" aria-hidden /> : null}
+                  Conectar meu canal do YouTube
+                </Button>
+              </div>
+              {analyticsTest ? <TestResultLine result={analyticsTest} className="mt-3" /> : null}
+            </div>
+          )}
+
+          <p className="text-[11px] leading-relaxed text-faint">
+            Escopos solicitados: <code>https://www.googleapis.com/auth/yt-analytics.readonly</code>{' '}
+            (métricas) e <code>https://www.googleapis.com/auth/youtube.readonly</code>{' '}
+            (identificação do canal). Parâmetros: <code>access_type=offline</code> e{' '}
+            <code>prompt=consent</code>. O refresh token é salvo exclusivamente no Supabase Vault e
+            o access token é renovado automaticamente quando expira.
+          </p>
+
+          <div className="border-t border-line/70 pt-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-medium text-ink-soft">Credenciais OAuth do Google Cloud</p>
+              <p className="text-[11px] text-faint">
+                O Refresh Token é preenchido automaticamente pelo fluxo OAuth; os campos permitem
+                também armazenamento manual.
+              </p>
+            </div>
+            <div className="space-y-3">
+              {ANALYTICS_FIELDS.map((meta) => {
+                const fieldInfo = analyticsStatus?.fields[meta.statusKey] ?? {
+                  configured: false,
+                  source: null as KeySource,
+                }
+                const busy = analyticsBusy[meta.field] ?? null
+                return (
+                  <div key={meta.field} className="rounded-xl border border-line bg-abyss-900/40 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <KeyRound className="h-4 w-4 text-muted" aria-hidden />
+                        <p className="text-sm font-medium text-ink-soft">{meta.label}</p>
+                      </div>
+                      <KeyStatusBadge
+                        configured={fieldInfo.configured}
+                        source={fieldInfo.source}
+                        unknown={statusUnknown && !checking}
+                        pending={checking && statusUnknown}
+                      />
+                    </div>
+
+                    <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <div className="min-w-0 flex-1">
+                        <SecretInput
+                          id={`youtube-analytics-${meta.field}`}
+                          ariaLabel={`${meta.label} da YouTube Analytics API`}
+                          value={analyticsInputs[meta.field] ?? ''}
+                          onChange={(value) =>
+                            setAnalyticsInputs((previous) => ({ ...previous, [meta.field]: value }))
+                          }
+                          placeholder={
+                            fieldInfo.configured
+                              ? '•••••••• (credencial já configurada no servidor)'
+                              : meta.placeholder
+                          }
+                          disabled={previewMode || busy !== null}
+                        />
+                      </div>
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        <Button
+                          size="sm"
+                          onClick={() => void handleAnalyticsSave(meta.field)}
+                          loading={busy === 'save'}
+                          disabled={previewMode || (busy !== null && busy !== 'save')}
+                        >
+                          <Save className="h-3.5 w-3.5" aria-hidden />
+                          Salvar
+                        </Button>
+                        {fieldInfo.source === 'vault' ? (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => void handleAnalyticsDelete(meta.field)}
+                            loading={busy === 'delete'}
+                            disabled={previewMode || busy !== null}
+                            className="text-faint hover:bg-danger/10 hover:text-danger"
+                            aria-label={`Remover ${meta.label} salvo no painel`}
+                            title="Remover credencial salva no painel"
                           >
-                            {envVar}
-                          </code>
-                        ))}
+                            <Trash2 className="h-4 w-4" aria-hidden />
+                          </Button>
+                        ) : null}
                       </div>
                     </div>
-                  </div>
-                  <Badge tone={badge.tone}>{badge.label}</Badge>
-                </div>
-              )
-            })}
-          </CardContent>
-        </Card>
 
-        <Card>
-          <CardHeader>
-            <div>
-              <CardTitle>Ambiente e segurança</CardTitle>
-              <CardDescription>
-                Estados verificados no navegador e no servidor. Nenhuma chave de terceiros é exposta
-                ao frontend.
-              </CardDescription>
+                    {fieldInfo.source === 'env' ? (
+                      <p className="mt-2 text-[11px] leading-relaxed text-faint">
+                        Credencial atual definida em {meta.envName} (ambiente do servidor). Ao salvar
+                        aqui, ela passa a ter prioridade.
+                      </p>
+                    ) : null}
+                  </div>
+                )
+              })}
             </div>
-            <Lock className="h-4 w-4 text-faint" aria-hidden />
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <EnvRow
-              label="Supabase configurado no frontend"
-              ok={configured}
-              okLabel="Configurado"
-              failLabel="Ausente"
-            />
-            <EnvRow
-              label="Sessão autenticada (Supabase Auth)"
-              ok={Boolean(user)}
-              okLabel="Ativa"
-              failLabel="Sem sessão"
-            />
-            <EnvRow
-              label="Supabase Vault (chaves pelo painel)"
-              ok={Boolean(status?.vaultAvailable)}
-              okLabel="Disponível"
-              failLabel={statusUnknown ? 'Não verificado' : 'Indisponível'}
-              pending={checking && statusUnknown}
-            />
-            <details className="group rounded-xl border border-line bg-abyss-900/50">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-medium text-ink-soft">
-                Configuração alternativa por secrets do ambiente
-                <span className="text-faint transition group-open:rotate-180">▾</span>
-              </summary>
-              <div className="border-t border-line/70 p-3.5">
-                <pre className="overflow-x-auto rounded-lg border border-line bg-abyss-950/70 p-3 font-mono text-[11px] leading-relaxed text-ink-soft">
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* ------------------------------------------------------------------- */}
+      {/* Ambiente e segurança                                                */}
+      {/* ------------------------------------------------------------------- */}
+      <Card>
+        <CardHeader>
+          <div>
+            <CardTitle>Ambiente e segurança</CardTitle>
+            <CardDescription>
+              Estados verificados no navegador e no servidor. Nenhuma chave de terceiros é exposta
+              ao frontend.
+            </CardDescription>
+          </div>
+          <Lock className="h-4 w-4 text-faint" aria-hidden />
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <EnvRow
+            label="Supabase configurado no frontend"
+            ok={configured}
+            okLabel="Configurado"
+            failLabel="Ausente"
+          />
+          <EnvRow
+            label="Sessão autenticada (Supabase Auth)"
+            ok={Boolean(user)}
+            okLabel="Ativa"
+            failLabel="Sem sessão"
+          />
+          <EnvRow
+            label="Supabase Vault (chaves pelo painel)"
+            ok={Boolean(status?.vaultAvailable)}
+            okLabel="Disponível"
+            failLabel={statusUnknown ? 'Não verificado' : 'Indisponível'}
+            pending={checking && statusUnknown}
+          />
+          <details className="group rounded-xl border border-line bg-abyss-900/50">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-medium text-ink-soft">
+              Configuração alternativa por secrets do ambiente
+              <span className="text-faint transition group-open:rotate-180">▾</span>
+            </summary>
+            <div className="border-t border-line/70 p-3.5">
+              <pre className="overflow-x-auto rounded-lg border border-line bg-abyss-950/70 p-3 font-mono text-[11px] leading-relaxed text-ink-soft">
 {`supabase secrets set DEEPSEEK_API_KEY=sua_chave \\
   FIRECRAWL_API_KEY_1=chave_1 \\
   # ... até FIRECRAWL_API_KEY_6 \\
   YOUTUBE_API_KEY=sua_chave
 
 supabase functions deploy \\
-  integration-status integration-keys \\
-  ai-agent firecrawl-proxy youtube-proxy`}
-                </pre>
-                <p className="mt-2 text-[11px] leading-relaxed text-faint">
-                  As chaves salvas pelo painel (Vault) têm prioridade sobre as variáveis de
-                  ambiente. O deploy e os secrets só são necessários uma vez no projeto Supabase.
-                </p>
-              </div>
-            </details>
-          </CardContent>
-        </Card>
-      </section>
+  integration-status integration-keys ai-agent \\
+  firecrawl-proxy youtube-proxy youtube-oauth
+supabase functions deploy youtube-oauth-callback --no-verify-jwt`}
+              </pre>
+              <p className="mt-2 text-[11px] leading-relaxed text-faint">
+                As chaves salvas pelo painel (Vault) têm prioridade sobre as variáveis de ambiente.
+                As credenciais OAuth da YouTube Analytics também aceitam fallback por{' '}
+                <code className="text-[10px]">YOUTUBE_OAUTH_CLIENT_ID</code>,{' '}
+                <code className="text-[10px]">YOUTUBE_OAUTH_CLIENT_SECRET</code> e{' '}
+                <code className="text-[10px]">YOUTUBE_OAUTH_REFRESH_TOKEN</code>. O callback público
+                do OAuth é a Edge Function <code className="text-[10px]">youtube-oauth-callback</code>{' '}
+                (protegida por state assinado, sem JWT de sessão).
+              </p>
+            </div>
+          </details>
+        </CardContent>
+      </Card>
+
+      <ConfirmDialog
+        open={disconnectOpen}
+        title="Desconectar canal do YouTube"
+        description="Isso revoga a autorização no Google, remove o refresh token do Supabase Vault e limpa os metadados de conexão. Você poderá reconectar quando quiser."
+        confirmLabel="Desconectar"
+        loading={oauthBusy === 'disconnect'}
+        onConfirm={() => void handleYouTubeDisconnect()}
+        onClose={() => {
+          if (oauthBusy !== 'disconnect') setDisconnectOpen(false)
+        }}
+      />
     </div>
   )
 }

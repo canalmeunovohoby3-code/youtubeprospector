@@ -41,7 +41,7 @@ export function Modal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-abyss-950/80 px-4 py-8 backdrop-blur-sm sm:items-center"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-scrim/80 px-4 py-8 backdrop-blur-sm sm:items-center"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}
@@ -52,7 +52,7 @@ export function Modal({
         aria-modal="true"
         aria-label={title}
         className={cn(
-          'animate-fade-up my-auto w-full rounded-2xl border border-line-strong bg-panel shadow-[0_40px_100px_-30px_rgba(0,0,0,0.9)]',
+          'animate-fade-up my-auto w-full rounded-2xl border border-line-strong bg-panel shadow-[var(--shadow-modal)]',
           size === 'lg' ? 'max-w-2xl' : 'max-w-lg',
         )}
       >

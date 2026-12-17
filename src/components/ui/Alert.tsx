@@ -6,9 +6,9 @@ type AlertTone = 'info' | 'warning' | 'danger' | 'success'
 
 const toneClasses: Record<AlertTone, string> = {
   info: 'border-brand-400/25 bg-brand-500/[0.07] text-brand-100',
-  warning: 'border-warning/25 bg-warning/[0.07] text-amber-100',
-  danger: 'border-danger/25 bg-danger/[0.08] text-red-100',
-  success: 'border-success/25 bg-success/[0.07] text-emerald-100',
+  warning: 'border-warning/25 bg-warning/[0.07] text-warning-ink',
+  danger: 'border-danger/25 bg-danger/[0.08] text-danger-ink',
+  success: 'border-success/25 bg-success/[0.07] text-success-ink',
 }
 
 const toneIcons: Record<AlertTone, typeof Info> = {

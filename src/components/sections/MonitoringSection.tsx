@@ -218,7 +218,7 @@ export function MonitoringSection() {
                 type="submit"
                 loading={adding}
                 disabled={previewMode || loading || availableChannels.length === 0}
-                title={previewMode ? 'Disponível após conectar o Supabase' : undefined}
+                title={previewMode ? 'Disponível com sessão autenticada' : undefined}
               >
                 {!adding ? <Plus className="h-4 w-4" aria-hidden /> : null}
                 Adicionar

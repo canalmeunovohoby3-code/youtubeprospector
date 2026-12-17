@@ -6,9 +6,9 @@ import { ToastContext, type ToastOptions, type ToastTone } from './toast-context
 type ToastItem = ToastOptions & { id: number }
 
 const toneStyles: Record<ToastTone, string> = {
-  success: 'border-success/30 bg-[#0c1f22] text-emerald-100',
-  error: 'border-danger/30 bg-[#221016] text-red-100',
-  info: 'border-brand-400/30 bg-[#0d1830] text-brand-100',
+  success: 'border-success/30 bg-toast-success-bg text-success-ink',
+  error: 'border-danger/30 bg-toast-error-bg text-danger-ink',
+  info: 'border-brand-400/30 bg-toast-info-bg text-brand-100',
 }
 
 const toneIcons: Record<ToastTone, typeof Info> = {
@@ -51,7 +51,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <div
               key={item.id}
               className={cn(
-                'animate-fade-up pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-xl border px-4 py-3 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.8)]',
+                'animate-fade-up pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-xl border px-4 py-3 shadow-[var(--shadow-toast)]',
                 toneStyles[tone],
               )}
             >

@@ -104,7 +104,7 @@ export function ScriptsSection() {
             size="sm"
             onClick={() => setFormState({ project: null })}
             disabled={previewMode}
-            title={previewMode ? 'Disponível após conectar o Supabase' : undefined}
+            title={previewMode ? 'Disponível com sessão autenticada' : undefined}
           >
             <Plus className="h-4 w-4" aria-hidden />
             Novo projeto

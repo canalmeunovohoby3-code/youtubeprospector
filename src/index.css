@@ -39,8 +39,32 @@
   --color-warning: #fbbf24;
   --color-danger: #f87171;
 
+  --color-success-ink: #d1fae5;
+  --color-warning-ink: #fef3c7;
+  --color-danger-ink: #fee2e2;
+
+  --color-toast-success-bg: #0c1f22;
+  --color-toast-error-bg: #221016;
+  --color-toast-info-bg: #0d1830;
+
+  --color-scrim: #050912;
+  --color-code-bg: rgba(0, 0, 0, 0.3);
+  --color-overlay-1: rgba(255, 255, 255, 0.03);
+  --color-overlay-2: rgba(255, 255, 255, 0.04);
+  --color-overlay-3: rgba(255, 255, 255, 0.05);
+  --color-overlay-4: rgba(255, 255, 255, 0.06);
+  --color-overlay-5: rgba(255, 255, 255, 0.07);
+
   --shadow-panel: 0 24px 60px -32px rgba(0, 0, 0, 0.75);
   --shadow-glow: 0 0 0 1px rgba(89, 166, 255, 0.18), 0 18px 48px -24px rgba(37, 99, 235, 0.45);
+}
+
+:root {
+  --shadow-modal: 0 40px 100px -30px rgba(0, 0, 0, 0.9);
+  --shadow-toast: 0 24px 60px -20px rgba(0, 0, 0, 0.8);
+  --shadow-primary: 0 14px 34px -14px rgba(37, 99, 235, 0.9);
+  --shadow-tab: inset 0 0 0 1px rgba(89, 166, 255, 0.12);
+  --shadow-filter: inset 0 0 0 1px rgba(89, 166, 255, 0.25);
 }
 
 @layer base {
@@ -94,6 +118,102 @@
   a {
     -webkit-tap-highlight-color: transparent;
   }
+}
+
+/* ==========================================================================
+   Tema claro — sobrescreve apenas os tokens semânticos.
+   O bloco @theme acima permanece intacto e define o tema DARK aprovado.
+   ========================================================================== */
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --color-abyss-950: #f4f7fb;
+  --color-abyss-900: #ffffff;
+  --color-abyss-850: #f8fafc;
+  --color-abyss-800: #eef2f8;
+  --color-abyss-700: #e2e8f0;
+  --color-abyss-600: #cbd5e1;
+
+  --color-panel: #ffffff;
+  --color-panel-raised: #f8fafc;
+  --color-line: #e2e8f0;
+  --color-line-strong: #cbd5e1;
+
+  --color-ink: #0b1220;
+  --color-ink-soft: #283548;
+  --color-muted: #47566c;
+  --color-faint: #566579;
+
+  --color-brand-50: #eff6ff;
+  --color-brand-100: #1e3a8a;
+  --color-brand-200: #1e40af;
+  --color-brand-300: #1d4ed8;
+  --color-brand-400: #2563eb;
+  --color-brand-500: #3b82f6;
+  --color-brand-600: #2563eb;
+  --color-brand-700: #1d4ed8;
+  --color-brand-800: #1e3a8a;
+  --color-brand-900: #16306e;
+  --color-brand-950: #0b1a42;
+
+  --color-success: #047857;
+  --color-warning: #92400e;
+  --color-danger: #b91c1c;
+
+  --color-success-ink: #065f46;
+  --color-warning-ink: #78350f;
+  --color-danger-ink: #991b1b;
+
+  --color-toast-success-bg: #ecfdf5;
+  --color-toast-error-bg: #fef2f2;
+  --color-toast-info-bg: #eff6ff;
+
+  --color-scrim: rgba(15, 23, 42, 0.55);
+  --color-code-bg: rgba(15, 23, 42, 0.07);
+  --color-overlay-1: rgba(15, 23, 42, 0.035);
+  --color-overlay-2: rgba(15, 23, 42, 0.045);
+  --color-overlay-3: rgba(15, 23, 42, 0.055);
+  --color-overlay-4: rgba(15, 23, 42, 0.065);
+  --color-overlay-5: rgba(15, 23, 42, 0.08);
+
+  --shadow-panel: 0 18px 45px -32px rgba(15, 23, 42, 0.25);
+  --shadow-glow: 0 0 0 1px rgba(37, 99, 235, 0.12), 0 18px 48px -28px rgba(37, 99, 235, 0.25);
+  --shadow-modal: 0 30px 80px -32px rgba(15, 23, 42, 0.35);
+  --shadow-toast: 0 18px 48px -22px rgba(15, 23, 42, 0.28);
+  --shadow-primary: 0 12px 28px -16px rgba(37, 99, 235, 0.55);
+  --shadow-tab: inset 0 0 0 1px rgba(37, 99, 235, 0.22);
+  --shadow-filter: inset 0 0 0 1px rgba(37, 99, 235, 0.35);
+}
+
+:root[data-theme="light"] ::selection {
+  background-color: rgba(37, 99, 235, 0.2);
+  color: #0b1220;
+}
+
+:root[data-theme="light"] * {
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+:root[data-theme="light"] *::-webkit-scrollbar-thumb {
+  background-color: #cbd5e1;
+}
+
+:root[data-theme="light"] *::-webkit-scrollbar-thumb:hover {
+  background-color: #94a3b8;
+}
+
+:root[data-theme="light"] .app-backdrop {
+  background-color: var(--color-abyss-950);
+  background-image:
+    radial-gradient(1100px 620px at 8% -8%, rgba(37, 99, 235, 0.08), transparent 60%),
+    radial-gradient(900px 520px at 100% 0%, rgba(56, 189, 248, 0.07), transparent 55%),
+    radial-gradient(800px 600px at 50% 110%, rgba(30, 58, 138, 0.05), transparent 60%);
+}
+
+:root[data-theme="light"] .surface-grid {
+  background-image:
+    linear-gradient(to right, rgba(37, 99, 235, 0.07) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(37, 99, 235, 0.07) 1px, transparent 1px);
 }
 
 @utility app-backdrop {

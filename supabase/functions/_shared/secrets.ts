@@ -3,6 +3,10 @@ import { HttpError, sanitizeErrorMessage } from './http.ts'
 
 export const DEEPSEEK_SECRET_NAME = 'deepseek_api_key'
 export const FIRECRAWL_TOTAL_KEYS = 6
+export const YOUTUBE_API_SECRET_NAME = 'youtube_api_key'
+export const YOUTUBE_OAUTH_CLIENT_ID_SECRET_NAME = 'youtube_oauth_client_id'
+export const YOUTUBE_OAUTH_CLIENT_SECRET_SECRET_NAME = 'youtube_oauth_client_secret'
+export const YOUTUBE_OAUTH_REFRESH_TOKEN_SECRET_NAME = 'youtube_oauth_refresh_token'
 
 export type KeySource = 'vault' | 'env'
 
@@ -17,6 +21,10 @@ export function firecrawlEnvName(index: number): string {
 export const ALL_SECRET_NAMES: string[] = [
   DEEPSEEK_SECRET_NAME,
   ...Array.from({ length: FIRECRAWL_TOTAL_KEYS }, (_, position) => firecrawlSecretName(position + 1)),
+  YOUTUBE_API_SECRET_NAME,
+  YOUTUBE_OAUTH_CLIENT_ID_SECRET_NAME,
+  YOUTUBE_OAUTH_CLIENT_SECRET_SECRET_NAME,
+  YOUTUBE_OAUTH_REFRESH_TOKEN_SECRET_NAME,
 ]
 
 function assertAllowedSecretName(name: string): void {

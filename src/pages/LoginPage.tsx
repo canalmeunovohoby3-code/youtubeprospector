@@ -2,7 +2,6 @@ import { useState, type FormEvent } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import {
   ArrowRight,
-  CheckCircle2,
   Clapperboard,
   Lightbulb,
   Lock,
@@ -15,11 +14,10 @@ import { BrandLogo } from '@/components/brand/Logo'
 import { Alert } from '@/components/ui/Alert'
 import { Button } from '@/components/ui/Button'
 import { Field, Input } from '@/components/ui/Field'
-import { env } from '@/lib/env'
 import { useAuth } from '@/hooks/useAuth'
 import { sendPasswordReset } from '@/services/supabase/auth'
 
-type Mode = 'signin' | 'signup' | 'reset'
+type Mode = 'signin' | 'reset'
 
 const highlights = [
   { icon: Radar, text: 'Radar de nichos, vídeos fora da curva e lacunas de mercado.' },
@@ -32,12 +30,6 @@ function friendlyAuthError(message: string): string {
   const lower = message.toLowerCase()
   if (lower.includes('invalid login credentials')) return 'E-mail ou senha incorretos.'
   if (lower.includes('email not confirmed')) return 'Confirme seu e-mail antes de entrar.'
-  if (lower.includes('user already registered') || lower.includes('already been registered')) {
-    return 'Este e-mail já possui cadastro.'
-  }
-  if (lower.includes('password should be at least')) {
-    return 'A senha deve ter pelo menos 6 caracteres.'
-  }
   if (lower.includes('rate limit') || lower.includes('too many')) {
     return 'Muitas tentativas. Aguarde alguns minutos e tente novamente.'
   }
@@ -48,12 +40,11 @@ function friendlyAuthError(message: string): string {
 }
 
 export function LoginPage() {
-  const { previewMode, configured, session, signIn, signUp } = useAuth()
+  const { previewMode, configured, session, signIn } = useAuth()
   const navigate = useNavigate()
   const [mode, setMode] = useState<Mode>('signin')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [confirmPassword, setConfirmPassword] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -66,7 +57,6 @@ export function LoginPage() {
     setError(null)
     setNotice(null)
     setPassword('')
-    setConfirmPassword('')
   }
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -88,7 +78,11 @@ export function LoginPage() {
           'Se este e-mail estiver cadastrado, você receberá um link para redefinir a senha.',
         )
       } catch (resetError) {
-        setError(friendlyAuthError(resetError instanceof Error ? resetError.message : 'Falha ao enviar o e-mail.'))
+        setError(
+          friendlyAuthError(
+            resetError instanceof Error ? resetError.message : 'Falha ao enviar o e-mail.',
+          ),
+        )
       } finally {
         setSubmitting(false)
       }
@@ -100,45 +94,20 @@ export function LoginPage() {
       return
     }
 
-    if (mode === 'signup') {
-      if (password.length < 6) {
-        setError('A senha deve ter pelo menos 6 caracteres.')
-        return
-      }
-      if (password !== confirmPassword) {
-        setError('As senhas não coincidem.')
-        return
-      }
-    }
-
     setSubmitting(true)
     try {
-      if (mode === 'signin') {
-        const result = await signIn(cleanEmail, password)
-        if (result.error) {
-          setError(friendlyAuthError(result.error))
-          return
-        }
-        navigate('/', { replace: true })
-      } else {
-        const result = await signUp(cleanEmail, password)
-        if (result.error) {
-          setError(friendlyAuthError(result.error))
-          return
-        }
-        if (result.needsConfirmation) {
-          setNotice(
-            'Conta criada. Verifique sua caixa de entrada e confirme o e-mail antes de entrar.',
-          )
-          setMode('signin')
-        } else {
-          navigate('/', { replace: true })
-        }
+      const result = await signIn(cleanEmail, password)
+      if (result.error) {
+        setError(friendlyAuthError(result.error))
+        return
       }
+      navigate('/', { replace: true })
     } catch (submitError) {
       setError(
         friendlyAuthError(
-          submitError instanceof Error ? submitError.message : 'Não foi possível concluir a operação.',
+          submitError instanceof Error
+            ? submitError.message
+            : 'Não foi possível concluir a operação.',
         ),
       )
     } finally {
@@ -202,21 +171,15 @@ export function LoginPage() {
         <div className="animate-fade-up mx-auto w-full max-w-[420px]">
           <div className="mb-8">
             <p className="text-[11px] font-semibold tracking-[0.18em] text-brand-400 uppercase">
-              {mode === 'signin' ? 'Acesso privado' : mode === 'signup' ? 'Configuração inicial' : 'Recuperar acesso'}
+              {mode === 'signin' ? 'Acesso privado' : 'Recuperar acesso'}
             </p>
             <h2 className="mt-2 font-display text-[26px] font-semibold tracking-[-0.02em] text-ink">
-              {mode === 'signin'
-                ? 'Entrar no workspace'
-                : mode === 'signup'
-                  ? 'Criar conta de acesso'
-                  : 'Redefinir senha'}
+              {mode === 'signin' ? 'Entrar no workspace' : 'Redefinir senha'}
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-muted">
               {mode === 'signin'
                 ? 'Use as credenciais cadastradas no seu projeto Supabase.'
-                : mode === 'signup'
-                  ? 'Crie o usuário administrador da sua plataforma privada.'
-                  : 'Informe seu e-mail para receber o link de redefinição.'}
+                : 'Informe seu e-mail para receber o link de redefinição.'}
             </p>
           </div>
 
@@ -259,12 +222,8 @@ export function LoginPage() {
               </div>
             </Field>
 
-            {mode !== 'reset' ? (
-              <Field
-                label="Senha"
-                htmlFor="login-password"
-                hint={mode === 'signup' ? 'mínimo de 6 caracteres' : undefined}
-              >
+            {mode === 'signin' ? (
+              <Field label="Senha" htmlFor="login-password">
                 <div className="relative">
                   <Lock
                     className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-faint"
@@ -273,7 +232,7 @@ export function LoginPage() {
                   <Input
                     id="login-password"
                     type="password"
-                    autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+                    autoComplete="current-password"
                     placeholder="••••••••"
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}
@@ -284,56 +243,21 @@ export function LoginPage() {
               </Field>
             ) : null}
 
-            {mode === 'signup' ? (
-              <Field label="Confirmar senha" htmlFor="login-confirm-password">
-                <div className="relative">
-                  <Lock
-                    className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-faint"
-                    aria-hidden
-                  />
-                  <Input
-                    id="login-confirm-password"
-                    type="password"
-                    autoComplete="new-password"
-                    placeholder="••••••••"
-                    value={confirmPassword}
-                    onChange={(event) => setConfirmPassword(event.target.value)}
-                    className="pl-10"
-                    disabled={submitting}
-                  />
-                </div>
-              </Field>
-            ) : null}
-
             <Button type="submit" size="lg" className="mt-2 w-full" loading={submitting}>
-              {mode === 'signin' ? 'Entrar na plataforma' : mode === 'signup' ? 'Criar conta' : 'Enviar link de redefinição'}
+              {mode === 'signin' ? 'Entrar na plataforma' : 'Enviar link de redefinição'}
               {!submitting ? <ArrowRight className="h-4 w-4" aria-hidden /> : null}
             </Button>
           </form>
 
           <div className="mt-6 space-y-3 text-center text-sm">
             {mode === 'signin' ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => switchMode('reset')}
-                  className="cursor-pointer text-muted transition hover:text-brand-200"
-                >
-                  Esqueci minha senha
-                </button>
-                {env.allowSignup ? (
-                  <p className="text-muted">
-                    Primeiro acesso?{' '}
-                    <button
-                      type="button"
-                      onClick={() => switchMode('signup')}
-                      className="cursor-pointer font-medium text-brand-300 transition hover:text-brand-200"
-                    >
-                      Criar conta
-                    </button>
-                  </p>
-                ) : null}
-              </>
+              <button
+                type="button"
+                onClick={() => switchMode('reset')}
+                className="cursor-pointer text-muted transition hover:text-brand-200"
+              >
+                Esqueci minha senha
+              </button>
             ) : (
               <button
                 type="button"
@@ -345,16 +269,9 @@ export function LoginPage() {
             )}
           </div>
 
-          {mode === 'signup' ? (
-            <div className="mt-6 flex gap-2.5 rounded-xl border border-line bg-panel/60 px-4 py-3 text-xs leading-relaxed text-muted">
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-brand-300" aria-hidden />
-              <span>
-                Após criar seu usuário, defina{' '}
-                <code className="rounded bg-white/[0.06] px-1 py-0.5">VITE_ALLOW_SIGNUP=false</code>{' '}
-                e desative novos cadastros no painel do Supabase para manter a plataforma privada.
-              </span>
-            </div>
-          ) : null}
+          <p className="mt-6 text-center text-xs leading-relaxed text-faint">
+            Acesso privado. Novas contas são criadas pelo administrador no Supabase.
+          </p>
         </div>
       </section>
     </div>

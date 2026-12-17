@@ -131,7 +131,7 @@ export function IdeasSection() {
             size="sm"
             onClick={() => setModalOpen(true)}
             disabled={previewMode}
-            title={previewMode ? 'Disponível após conectar o Supabase' : undefined}
+            title={previewMode ? 'Disponível com sessão autenticada' : undefined}
           >
             <Plus className="h-4 w-4" aria-hidden />
             Nova ideia

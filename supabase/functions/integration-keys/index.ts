@@ -19,6 +19,10 @@ import { logOperation } from '../_shared/operationLog.ts'
 import {
   DEEPSEEK_SECRET_NAME,
   FIRECRAWL_TOTAL_KEYS,
+  YOUTUBE_API_SECRET_NAME,
+  YOUTUBE_OAUTH_CLIENT_ID_SECRET_NAME,
+  YOUTUBE_OAUTH_CLIENT_SECRET_SECRET_NAME,
+  YOUTUBE_OAUTH_REFRESH_TOKEN_SECRET_NAME,
   deleteVaultSecret,
   firecrawlEnvName,
   firecrawlSecretName,
@@ -27,21 +31,63 @@ import {
   resolveIntegrationKey,
   setVaultSecret,
 } from '../_shared/secrets.ts'
+import { probeYouTubeDataKey } from '../_shared/youtube.ts'
 
-type Target =
-  | { provider: 'deepseek'; index: null; secretName: string; envName: string }
-  | { provider: 'firecrawl'; index: number; secretName: string; envName: string }
+type Provider = 'deepseek' | 'firecrawl' | 'youtube_data' | 'youtube_analytics'
+type YouTubeAnalyticsField = 'client_id' | 'client_secret' | 'refresh_token'
+
+const YOUTUBE_ANALYTICS_FIELDS: Record<
+  YouTubeAnalyticsField,
+  { secretName: string; envName: string }
+> = {
+  client_id: {
+    secretName: YOUTUBE_OAUTH_CLIENT_ID_SECRET_NAME,
+    envName: 'YOUTUBE_OAUTH_CLIENT_ID',
+  },
+  client_secret: {
+    secretName: YOUTUBE_OAUTH_CLIENT_SECRET_SECRET_NAME,
+    envName: 'YOUTUBE_OAUTH_CLIENT_SECRET',
+  },
+  refresh_token: {
+    secretName: YOUTUBE_OAUTH_REFRESH_TOKEN_SECRET_NAME,
+    envName: 'YOUTUBE_OAUTH_REFRESH_TOKEN',
+  },
+}
+
+type Target = {
+  provider: Provider
+  index: number | null
+  field: YouTubeAnalyticsField | null
+  secretName: string
+  envName: string
+  testable: boolean
+}
 
 function resolveTarget(body: Record<string, unknown>): Target {
   const provider = typeof body.provider === 'string' ? body.provider.trim().toLowerCase() : ''
+
   if (provider === 'deepseek') {
     return {
       provider: 'deepseek',
       index: null,
+      field: null,
       secretName: DEEPSEEK_SECRET_NAME,
       envName: 'DEEPSEEK_API_KEY',
+      testable: true,
     }
   }
+
+  if (provider === 'youtube_data') {
+    return {
+      provider: 'youtube_data',
+      index: null,
+      field: null,
+      secretName: YOUTUBE_API_SECRET_NAME,
+      envName: 'YOUTUBE_API_KEY',
+      testable: true,
+    }
+  }
+
   if (provider === 'firecrawl') {
     const rawIndex = typeof body.index === 'number' ? body.index : Number(body.index)
     if (!Number.isInteger(rawIndex) || rawIndex < 1 || rawIndex > FIRECRAWL_TOTAL_KEYS) {
@@ -53,11 +99,36 @@ function resolveTarget(body: Record<string, unknown>): Target {
     return {
       provider: 'firecrawl',
       index: rawIndex,
+      field: null,
       secretName: firecrawlSecretName(rawIndex),
       envName: firecrawlEnvName(rawIndex),
+      testable: true,
     }
   }
-  throw new HttpError('Provedor inválido. Use "deepseek" ou "firecrawl".', 400)
+
+  if (provider === 'youtube_analytics') {
+    const rawField = typeof body.field === 'string' ? body.field.trim().toLowerCase() : ''
+    if (!(rawField in YOUTUBE_ANALYTICS_FIELDS)) {
+      throw new HttpError(
+        'Campo OAuth inválido. Use "client_id", "client_secret" ou "refresh_token".',
+        400,
+      )
+    }
+    const field = rawField as YouTubeAnalyticsField
+    return {
+      provider: 'youtube_analytics',
+      index: null,
+      field,
+      secretName: YOUTUBE_ANALYTICS_FIELDS[field].secretName,
+      envName: YOUTUBE_ANALYTICS_FIELDS[field].envName,
+      testable: false,
+    }
+  }
+
+  throw new HttpError(
+    'Provedor inválido. Use "deepseek", "firecrawl", "youtube_data" ou "youtube_analytics".',
+    400,
+  )
 }
 
 function validateNewKey(value: unknown): string {
@@ -75,15 +146,16 @@ function validateNewKey(value: unknown): string {
 }
 
 function targetDetail(target: Target): Record<string, unknown> {
-  return target.index !== null
-    ? { provider: target.provider, index: target.index }
-    : { provider: target.provider }
+  const detail: Record<string, unknown> = { provider: target.provider }
+  if (target.index !== null) detail.index = target.index
+  if (target.field !== null) detail.field = target.field
+  return detail
 }
 
 /**
- * Gerencia chaves de integração (DeepSeek e contas Firecrawl).
- * As chaves são gravadas no Supabase Vault via service_role e nunca retornam
- * ao navegador. Ações: save, delete, test.
+ * Gerencia chaves de integração (DeepSeek, contas Firecrawl, YouTube Data API
+ * e credenciais OAuth da YouTube Analytics) no Supabase Vault via service_role.
+ * As chaves nunca retornam ao navegador. Ações: save, delete, test.
  */
 Deno.serve(async (req) => {
   const preflight = handleOptions(req)
@@ -143,6 +215,13 @@ Deno.serve(async (req) => {
     }
 
     if (action === 'test') {
+      if (!target.testable) {
+        throw new HttpError(
+          'O fluxo OAuth da YouTube Analytics API ainda não foi implementado. As credenciais ficam armazenadas com segurança para uso futuro, mas não há teste de conexão disponível.',
+          400,
+        )
+      }
+
       const hasUnsavedValue = typeof body.value === 'string' && body.value.trim().length > 0
       let apiKey: string
       let testedSource: 'input' | 'vault' | 'env'
@@ -153,13 +232,13 @@ Deno.serve(async (req) => {
       } else {
         const resolved = await resolveIntegrationKey(admin, target.secretName, target.envName)
         if (!resolved) {
-          const result = {
-            status: 'not_configured' as const,
-            message:
-              target.provider === 'deepseek'
-                ? 'Nenhuma API Key da DeepSeek configurada. Insira e salve a chave para testar.'
-                : `Nenhuma chave configurada para a conta ${target.index} do Firecrawl.`,
-          }
+          const message =
+            target.provider === 'deepseek'
+              ? 'Nenhuma API Key da DeepSeek configurada. Insira e salve a chave para testar.'
+              : target.provider === 'youtube_data'
+                ? 'Nenhuma chave da YouTube Data API configurada. Insira e salve a chave para testar.'
+                : `Nenhuma chave configurada para a conta ${target.index} do Firecrawl.`
+          const result = { status: 'not_configured' as const, message }
           await logOperation(client, {
             userId: auth.user.id,
             action: 'integration_key.tested',
@@ -176,7 +255,9 @@ Deno.serve(async (req) => {
       const result =
         target.provider === 'deepseek'
           ? await probeDeepSeekKey(apiKey)
-          : await probeFirecrawlKey(apiKey)
+          : target.provider === 'youtube_data'
+            ? await probeYouTubeDataKey(apiKey)
+            : await probeFirecrawlKey(apiKey)
 
       if (target.provider === 'firecrawl' && target.index !== null && testedSource !== 'input') {
         applyFirecrawlTestHealth(target.index, result)

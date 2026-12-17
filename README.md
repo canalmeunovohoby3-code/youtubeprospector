@@ -6,6 +6,10 @@ conteúdo completos, prontos para produção.
 
 **Fase atual:** Fase 1 — Fundação (estrutura simplificada).
 
+> **Autenticação:** acesso privado com e-mail e senha via Supabase Auth. Todas as páginas internas
+> exigem uma sessão válida e as políticas RLS permanecem ativas. Não há cadastro público: a conta
+> inicial é criada manualmente pelo administrador no painel do Supabase (Authentication → Users).
+
 ## Menu simplificado
 
 | Menu | Abas / conteúdo |
@@ -26,8 +30,8 @@ As rotas antigas (`/radar`, `/auditoria`, `/ideias`, `/roteiros`, `/storyboard`,
 - **Frontend:** React 19, Vite 8, TypeScript 7, Tailwind CSS 4, React Router, Recharts, Lucide Icons
 - **Backend / BaaS:** Supabase (Authentication, Postgres com RLS, Supabase Vault, Edge Functions em Deno)
 - **Inteligência:** DeepSeek API (via Edge Function server-side)
-- **Integrações preparadas:** Firecrawl (6 contas com rotação automática), YouTube Data API v3,
-  YouTube Analytics API (OAuth, fase futura)
+- **Integrações:** DeepSeek API, Firecrawl (6 contas com rotação automática), YouTube Data API v3 e
+  YouTube Analytics API (OAuth 2.0 com refresh token no Vault)
 - **Hospedagem prevista:** Vercel (frontend) + Supabase
 
 ## Estrutura de pastas
@@ -58,14 +62,17 @@ As rotas antigas (`/radar`, `/auditoria`, `/ideias`, `/roteiros`, `/storyboard`,
 ├── supabase/
 │   ├── migrations/
 │   │   ├── 20261217000001_initial_schema.sql
-│   │   └── 20261217000002_integration_secrets.sql
+│   │   ├── 20261217000002_integration_secrets.sql
+│   │   └── 20261217000003_youtube_secrets.sql
 │   └── functions/
-│       ├── _shared/                # CORS, auth, secrets/Vault, DeepSeek, Firecrawl (6 contas), YouTube, agentes
+│       ├── _shared/                # CORS, auth, secrets/Vault, DeepSeek, Firecrawl, YouTube, OAuth, agentes
 │       ├── ai-agent/               # proxy autenticado da DeepSeek com registro de agentes
 │       ├── integration-status/     # status das integrações (nunca retorna valores de chaves)
 │       ├── integration-keys/       # salvar/remover/testar chaves (Vault + testes de conexão)
 │       ├── firecrawl-proxy/        # scrape/search com rotação das 6 contas
-│       └── youtube-proxy/          # canais e busca de vídeos (dados públicos)
+│       ├── youtube-proxy/          # canais e busca de vídeos (dados públicos)
+│       ├── youtube-oauth/          # start/test/disconnect do OAuth 2.0 (JWT obrigatório)
+│       └── youtube-oauth-callback/ # callback público do Google (protegido por state HMAC assinado)
 ├── .env.example
 └── package.json
 ```
@@ -92,7 +99,6 @@ Preencha:
 ```env
 VITE_SUPABASE_URL=https://SEU_PROJETO.supabase.co
 VITE_SUPABASE_ANON_KEY=SUA_ANON_KEY
-VITE_ALLOW_SIGNUP=true   # apenas durante a criação do primeiro usuário
 ```
 
 A chave `anon` é pública por design; a proteção real vem das políticas de RLS e do Supabase Auth.
@@ -103,13 +109,12 @@ Nenhuma chave de terceiros (DeepSeek, Firecrawl, YouTube) é usada no frontend.
 1. Crie um projeto gratuito em https://supabase.com.
 2. Aplique as migrações em ordem:
    - via CLI: `supabase link --project-ref SEU_REF` e `supabase db push`, ou
-   - via painel: SQL Editor → executar `20261217000001_initial_schema.sql` e depois
-     `20261217000002_integration_secrets.sql`.
+   - via painel: SQL Editor → executar `20261217000001_initial_schema.sql`,
+     `20261217000002_integration_secrets.sql` e `20261217000003_youtube_secrets.sql`, nesta ordem.
 3. Em **Authentication → Providers → Email**, mantenha e-mail/senha habilitado.
-4. Crie seu usuário: rode a aplicação com `VITE_ALLOW_SIGNUP=true`, use "Criar conta" na tela de
-   login (ou crie manualmente em Authentication → Users). Depois:
-   - volte `VITE_ALLOW_SIGNUP=false` no `.env.local`;
-   - desative novos cadastros em Authentication → Sign In / Providers (Allow new users to sign up).
+4. Crie seu usuário manualmente no painel: **Authentication → Users → Add user** (não há cadastro
+   público na aplicação). Em **Authentication → Sign In / Providers**, desative "Allow new users to
+   sign up" para manter a plataforma privada.
 5. Em **Authentication → URL Configuration**, adicione a URL local (e a futura URL da Vercel) em
    Redirect URLs.
 
@@ -145,7 +150,7 @@ Opcionais:
 
 - `APP_ORIGIN` — origem permitida em CORS (ex.: `https://seu-app.vercel.app`; padrão `*`).
 - `DEEPSEEK_BASE_URL` — padrão `https://api.deepseek.com`.
-- `FIRECRAWL_BASE_URL` — padrão `https://api.firecrawl.dev` (endpoints `/v1/scrape`, `/v1/search` e `/v1/team/credit-usage`).
+- `FIRECRAWL_BASE_URL` — padrão `https://api.firecrawl.dev` (endpoints `/v1/scrape`, `/v1/search` e `/v2/team/credit-usage`).
 - `YOUTUBE_OAUTH_CLIENT_ID`, `YOUTUBE_OAUTH_CLIENT_SECRET`, `YOUTUBE_OAUTH_REFRESH_TOKEN` — fase futura.
 
 As funções validam o JWT do usuário (`auth.getUser()`) e continuam protegidas mesmo se implantadas
@@ -172,15 +177,52 @@ com `--no-verify-jwt`.
   `DEEPSEEK_API_KEY`. O `ai-agent` continua usando essa chave no servidor.
 - **Firecrawl (6 contas):** a tela exibe seis campos independentes (`FIRECRAWL_API_KEY_1 … 6` ou Vault:
   `firecrawl_api_key_1 … 6`), cada um com status, salvar/remover e teste individual via
-  `GET /v1/team/credit-usage` (não consome créditos; exibe créditos restantes quando disponíveis).
+  `GET /v2/team/credit-usage` (não consome créditos; lê `data.remainingCredits` ou `remaining_credits`
+  e exibe os créditos restantes). Resposta 404 "Could not find credit usage information" é tratada
+  como conexão válida sem dados de crédito para a conta.
 - **Rotação automática:** `_shared/firecrawl.ts` tenta a próxima conta disponível quando ocorre
   créditos esgotados (402/403/400 de saldo), limite de requisições (429, respeitando `Retry-After`),
   chave inválida (401/403) ou indisponibilidade temporária (408/5xx/rede). Cada falha coloca a conta em
   cooldown (chave inválida e créditos esgotados: 30 min; rate limit: 5 min ou `Retry-After`; temporária:
-  90 s) — chaves inválidas não são repetidas em loop. As tentativas e falhas ficam registradas em
-  `operation_logs`, sem nunca incluir o valor das chaves.
-- **Status:** `integration-status` informa apenas se cada chave existe e sua origem; nunca retorna
-  valores. `youtube_data` e `youtube_analytics` permanecem preparados apenas via secrets.
+  90 s) — chaves inválidas não são repetidas em loop. Erros de configuração, requisição inválida ou
+  endpoint descontinuado (ex.: rota depreciada, 404/405/410/422) **não** rotacionam as demais chaves
+  nem aplicam cooldown: a execução é interrompida com erro explícito. As tentativas e falhas ficam
+  registradas em `operation_logs`, sem nunca incluir o valor das chaves.
+- **YouTube Data API v3:** chave cadastrada pela tela Integrações é armazenada no Vault
+  (`youtube_api_key`) ou resolvida de `YOUTUBE_API_KEY`; o `youtube-proxy` usa a mesma resolução
+  (Vault tem prioridade). O teste de conexão faz uma chamada real a
+  `GET https://www.googleapis.com/youtube/v3/videoCategories?part=snippet&regionCode=US` (1 unidade de
+  cota) e classifica chave inválida, cota/limite, API não habilitada/restrições e indisponibilidade.
+  Mensagens de erro redigem qualquer ocorrência da chave.
+- **YouTube Analytics API (OAuth 2.0):**
+  - **URL de callback (cadastrar no Google Cloud, cliente OAuth do tipo Web application):**
+    `https://tcrruqmeugtffyuokaor.supabase.co/functions/v1/youtube-oauth-callback`
+    (o padrão é `${SUPABASE_URL}/functions/v1/youtube-oauth-callback`; pode ser sobrescrito por
+    `YOUTUBE_OAUTH_REDIRECT_URI`).
+  - **Escopos:** `https://www.googleapis.com/auth/yt-analytics.readonly` (métricas) e
+    `https://www.googleapis.com/auth/youtube.readonly` (identificação do canal via `channels.list` e
+    requisito atual do `reports.query`). São enviados `access_type=offline` e `prompt=consent`.
+  - **Fluxo:** o botão “Conectar meu canal do YouTube” chama `youtube-oauth` (JWT) com a ação `start`,
+    que gera um `state` assinado (HMAC-SHA256 com chave interna do servidor, validade de 10 min,
+    vinculado ao usuário e à origem de retorno) e redireciona ao Google. O callback público
+    `youtube-oauth-callback` valida o `state`, troca o `code` por tokens no servidor, salva o refresh
+    token no Vault (`youtube_oauth_refresh_token`), identifica o canal autorizado e executa uma
+    consulta de verificação à YouTube Analytics API. O navegador recebe apenas um redirect de volta
+    para `/integracoes` com um código de status (nunca tokens).
+  - **Renovação automática:** o access token é mantido em cache por isolate e renovado via refresh
+    token quando expira; em `401` da API há renovação forçada e uma nova tentativa. O refresh token
+    nunca sai do Vault/servidor.
+  - **Metadados:** canal autorizado, data de conexão e última verificação ficam em
+    `integration_configs.settings` (não secreto) do provedor `youtube_analytics`.
+  - **Ações:** “Testar consulta” chama `youtube-oauth` (`test`) e “Desconectar” (`disconnect`) revoga
+    o token no Google, remove o refresh token do Vault e limpa os metadados.
+  - **Produção:** defina o secret `APP_ORIGIN` com a URL do frontend (ex.: URL da Vercel) para a
+    allowlist de retorno/CORS; em desenvolvimento são permitidas `http://127.0.0.1:5173` e
+    `http://localhost:5173`.
+  - O `youtube-oauth-callback` é a única função pública (`verify_jwt=false`), pois recebe o redirect
+    do navegador; a proteção é o `state` assinado. Todas as demais funções mantêm `verify_jwt=true`.
+- **Status:** `integration-status` informa apenas se cada chave existe, a origem (Vault/ambiente), o
+  estado das credenciais OAuth e a conexão do canal (sem valores secretos).
 
 ## Banco de dados
 
@@ -230,15 +272,16 @@ As chaves de API **não** ficam nessas tabelas: ficam no `vault.secrets`.
   principais (Pesquisar, Criar, Produzir, Integrações) + Dashboard + área secundária discreta
   (Meus Canais e Configurações)
 - Abas internas com deep-link (`?aba=...`) e redirecionamento das rotas antigas
-- Autenticação por e-mail/senha via Supabase Auth (login, cadastro controlado por flag, logout,
-  redefinição de senha, alteração de senha autenticado)
+- Autenticação por e-mail/senha via Supabase Auth (login, restauração e renovação automática de
+  sessão, logout, redefinição de senha e alteração de senha autenticado; sem cadastro público)
 - CRUD real (persistido no Supabase) de: canais + configurações por canal, ideias de conteúdo,
   projetos de vídeo e monitores de canais
 - Dashboard com indicadores e gráfico de atividade calculados a partir dos dados reais do banco
 - Planejamento Editorial alimentado pelas datas reais dos projetos
 - Configurações de perfil e preferências do workspace, com RLS
-- Tela de Integrações com configuração segura e testes de conexão para DeepSeek e para as 6 contas
-  Firecrawl; status de YouTube Data/Analytics preservado
+- Tela de Integrações com configuração segura e testes de conexão para DeepSeek, as 6 contas
+  Firecrawl e YouTube Data API v3; campos OAuth da YouTube Analytics armazenados como configuração
+  futura
 - Migrações SQL completas (esquema + RLS + Vault) e Edge Functions prontas para deploy
 - Arquitetura de agentes especializados preservada para a Fase 2
 - Modo de visualização local em desenvolvimento quando o Supabase ainda não foi configurado
@@ -248,8 +291,8 @@ As chaves de API **não** ficam nessas tabelas: ficam no `vault.secrets`.
 - **Fase 2:** execução real das pesquisas no Radar, auditorias de canais e geração de
   ideias/estratégia/roteiro/títulos/SEO/thumbnail/storyboard pelos agentes via DeepSeek, usando
   YouTube Data API e Firecrawl; telas de execução e visualização de resultados
-- **Fase 3:** monitoramento automático com coleta agendada de snapshots, gráficos históricos e
-  fluxo OAuth da YouTube Analytics API para canais próprios
+- **Fase 3:** monitoramento automático com coleta agendada de snapshots e gráficos históricos usando
+  as credenciais OAuth da YouTube Analytics já conectadas
 - **Publicação:** deploy do frontend na Vercel, configuração de domínio, variáveis de ambiente de
   produção e URL de redirect no Supabase (não executado nesta fase)
 - Configuração real do projeto Supabase (migrações, secrets e deploy das Edge Functions) — depende

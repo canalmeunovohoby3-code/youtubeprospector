@@ -143,9 +143,13 @@ export function SettingsPage() {
       />
 
       {previewMode ? (
-        <Alert tone="warning" title="Modo visualização local">
-          As configurações de conta e preferências ficam disponíveis após conectar o Supabase e
-          autenticar seu usuário.
+        <Alert
+          tone="warning"
+          title={configured ? 'Acesso direto — sem sessão autenticada' : 'Modo visualização local'}
+        >
+          {configured
+            ? 'As configurações de conta e preferências exigem uma sessão autenticada no Supabase. A autenticação está temporariamente desativada, então estes dados ficam indisponíveis neste modo.'
+            : 'As configurações de conta e preferências ficam disponíveis após conectar o Supabase e autenticar seu usuário.'}
         </Alert>
       ) : null}
 
@@ -369,7 +373,7 @@ export function SettingsPage() {
                     Nenhum usuário autenticado neste navegador.
                   </p>
                   <Badge tone={configured ? 'warning' : 'neutral'}>
-                    {configured ? 'Aguardando login' : 'Supabase não configurado'}
+                    {configured ? 'Sem sessão autenticada' : 'Supabase não configurado'}
                   </Badge>
                 </div>
               )}

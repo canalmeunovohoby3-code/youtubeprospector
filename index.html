@@ -10,6 +10,16 @@
       content="YouTube Intelligence — central privada de inteligência de mercado e produção estratégica de conteúdo."
     />
     <title>YouTube Intelligence</title>
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem('youtube-intelligence-theme')
+          document.documentElement.dataset.theme = stored === 'light' ? 'light' : 'dark'
+        } catch (error) {
+          document.documentElement.dataset.theme = 'dark'
+        }
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

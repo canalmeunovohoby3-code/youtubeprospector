@@ -136,7 +136,7 @@ export function ChannelFormModal({ channel, onClose, onSaved }: ChannelFormModal
     >
       <form id={formId} onSubmit={handleSubmit} className="space-y-6" noValidate>
         {error ? (
-          <p className="rounded-xl border border-danger/25 bg-danger/10 px-3.5 py-2.5 text-sm text-red-100">
+          <p className="rounded-xl border border-danger/25 bg-danger/10 px-3.5 py-2.5 text-sm text-danger-ink">
             {error}
           </p>
         ) : null}

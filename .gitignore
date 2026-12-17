@@ -15,6 +15,10 @@ dist-ssr
 .env.*
 !.env.example
 
+# Vercel / Supabase CLI
+.vercel
+supabase/.temp
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

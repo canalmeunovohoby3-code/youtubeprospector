@@ -40,7 +40,7 @@ export function Tabs<T extends string>({
             className={cn(
               'inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-[13px] font-medium transition-all duration-150',
               active
-                ? 'border-brand-400/30 bg-brand-500/15 text-brand-100 shadow-[inset_0_0_0_1px_rgba(89,166,255,0.12)]'
+                ? 'border-brand-400/30 bg-brand-500/15 text-brand-100 shadow-[var(--shadow-tab)]'
                 : 'border-line bg-panel/60 text-muted hover:border-line-strong hover:text-ink-soft',
             )}
           >
