@@ -301,7 +301,11 @@ export function CompetitorsSection() {
                                 ? channel.channel_profile.main_segment
                                 : null
                           const nicheLabel = profileNiche || channel.niche
-                          return nicheLabel ? <Badge tone="brand">{nicheLabel}</Badge> : null
+                          return nicheLabel ? (
+                            <Badge tone="brand" className="max-w-full leading-snug whitespace-normal break-words">
+                              {nicheLabel}
+                            </Badge>
+                          ) : null
                         })()}
                         {channel.channel_profile ? <Badge tone="success">Perfil editorial</Badge> : null}
                         <Badge tone="neutral">Dados públicos</Badge>

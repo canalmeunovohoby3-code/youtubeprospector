@@ -392,13 +392,16 @@ function ChannelCard({
             </div>
           )}
           <div className="min-w-0 flex-1">
-            <h3 className="truncate font-display text-[15px] font-semibold text-ink" title={channel.title}>
+            <h3
+              className="font-display text-[15px] leading-snug font-semibold break-words text-ink"
+              title={channel.title}
+            >
               {channel.title}
             </h3>
-            <p className="mt-0.5 truncate text-xs text-muted">
+            <p className="mt-0.5 text-xs leading-relaxed break-words text-muted">
               {channel.handle ?? channel.youtube_channel_id ?? formatDate(channel.created_at)}
             </p>
-            <div className="mt-2 flex flex-wrap gap-1.5">
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
               <Badge tone={channel.is_owned ? 'success' : 'neutral'}>
                 {channel.is_owned ? 'Meu canal' : 'Concorrente'}
               </Badge>
@@ -410,9 +413,20 @@ function ChannelCard({
                       ? channel.channel_profile.main_segment
                       : null
                 const nicheLabel = profileNiche || channel.niche
-                return nicheLabel ? <Badge tone="brand">{nicheLabel}</Badge> : null
+                return nicheLabel ? (
+                  <Badge
+                    tone="brand"
+                    className="max-w-full leading-snug whitespace-normal break-words"
+                  >
+                    {nicheLabel}
+                  </Badge>
+                ) : null
               })()}
-              {channel.channel_profile ? <Badge tone="success">Perfil editorial ativo</Badge> : null}
+              {channel.channel_profile ? (
+                <Badge tone="success" className="max-w-full leading-snug whitespace-normal break-words">
+                  Perfil editorial ativo
+                </Badge>
+              ) : null}
             </div>
             {(() => {
               const identity =
@@ -420,14 +434,14 @@ function ChannelCard({
                   ? channel.channel_profile.editorial_identity
                   : null
               return identity ? (
-                <p className="mt-2 line-clamp-2 text-[11px] leading-relaxed text-faint">{identity}</p>
+                <p className="mt-2 text-[11px] leading-relaxed break-words text-faint">{identity}</p>
               ) : null
             })()}
           </div>
         </div>
 
         {channel.description ? (
-          <p className="mt-4 line-clamp-2 text-[13px] leading-relaxed text-muted">
+          <p className="mt-4 text-[13px] leading-relaxed break-words text-muted">
             {channel.description}
           </p>
         ) : null}
@@ -459,11 +473,11 @@ function ChannelCard({
                   </div>
                 </div>
               ) : null}
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5">
+              <dl className="grid grid-cols-1 gap-x-4 gap-y-2.5 min-[420px]:grid-cols-2">
                 {visibleMeta.map((row) => (
                   <div key={row.label} className="min-w-0">
                     <dt className="text-[10px] tracking-wide text-faint uppercase">{row.label}</dt>
-                    <dd className="mt-0.5 truncate text-xs text-ink-soft" title={row.value ?? ''}>
+                    <dd className="mt-0.5 text-xs leading-relaxed break-words text-ink-soft" title={row.value ?? ''}>
                       {row.value}
                     </dd>
                   </div>
@@ -531,9 +545,11 @@ function ChannelCard({
         )}
       </div>
 
-      <div className="mt-auto flex items-center justify-between gap-2 border-t border-line/70 bg-abyss-900/40 px-5 py-3">
-        <span className="text-[11px] text-faint">Atualizado em {formatDate(channel.updated_at)}</span>
-        <div className="flex items-center gap-1">
+      <div className="mt-auto flex flex-col gap-2 border-t border-line/70 bg-abyss-900/40 px-5 py-3">
+        <span className="text-[11px] leading-relaxed break-words text-faint">
+          Atualizado em {formatDate(channel.updated_at)}
+        </span>
+        <div className="flex flex-wrap items-center gap-1">
           <Button variant="ghost" size="sm" onClick={onSync} loading={syncing} disabled={disabled || syncing}>
             {!syncing ? <RefreshCw className="h-3.5 w-3.5" aria-hidden /> : null}
             Atualizar dados
