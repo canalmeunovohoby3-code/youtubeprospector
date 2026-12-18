@@ -776,10 +776,9 @@ export function buildRadarQueryPlan(
   const declared = isRecord(p.identity_declared) ? p.identity_declared : {}
   const override = prepareSearchQueries([overrideQuery], 3, MAX_SEARCH_QUERY_LENGTH)
   const directValues = [
-    ...override.queries,
     p.main_niche,
     p.niche,
-    // Pilares/temas vêm antes de subnichos genéricos para diversificar as consultas.
+    // Pilares/temas vêm antes de subnichos genéricos; o texto livre é mantido como refinamento adicional.
     ...(Array.isArray(declared.pillars) ? declared.pillars : []),
     ...(Array.isArray(p.editorial_pillars) ? p.editorial_pillars : []),
     ...(Array.isArray(p.potential_topics) ? p.potential_topics : []),
@@ -788,8 +787,9 @@ export function buildRadarQueryPlan(
     ...(Array.isArray(p.secondary_topics) ? p.secondary_topics : []),
     ...(Array.isArray(p.direct_queries) ? p.direct_queries : []),
     ...(Array.isArray(p.search_queries) ? p.search_queries : []),
+    ...override.queries,
   ]
-  const preparedDirect = prepareSearchQueries(directValues, 16, MAX_SEARCH_QUERY_LENGTH)
+  const preparedDirect = prepareSearchQueries(directValues, 18, MAX_SEARCH_QUERY_LENGTH)
   const formatValues = [
     ...(Array.isArray(p.format_reference_queries) ? p.format_reference_queries : []),
     ...(Array.isArray(p.content_formats) ? p.content_formats : []).slice(0, 2),
@@ -815,7 +815,7 @@ export function buildRadarQueryPlan(
     'Pesquisa de mercado'
   return {
     primary_query: primary,
-    direct_queries: direct.slice(0, 6),
+    direct_queries: direct.slice(0, 8),
     format_reference_queries: formatQueries.slice(0, 3),
     adjacent_queries: adjacentQueries.slice(0, 2),
     all_queries: all,

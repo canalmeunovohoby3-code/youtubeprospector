@@ -562,7 +562,7 @@ async function discoverChannelIds(queries: {
   direct: string[]
   format: string[]
   adjacent: string[]
-}, ownIds: Set<string>, hasRichCache: boolean): Promise<{
+}, ownIds: Set<string>, hasRichCache: boolean, overrideQuery = ''): Promise<{
   channelIds: string[]
   queriesUsed: string[]
   warnings: string[]
@@ -579,11 +579,14 @@ async function discoverChannelIds(queries: {
     MAX_SEARCH_QUERY_LENGTH,
   )
   const channelQuerySet = new Set(channelQueries)
+  const overrideShort = shortenSearchQuery(overrideQuery, MAX_SEARCH_QUERY_LENGTH)
   const videoQueryCandidate = hasRichCache
     ? ''
-    : queries.format[0]
-      ? queries.direct[2] ?? queries.direct[3] ?? queries.format[1] ?? ''
-      : queries.direct[3] ?? queries.format[1] ?? queries.direct[0] ?? ''
+    : overrideShort && !channelQuerySet.has(overrideShort)
+      ? overrideShort
+      : queries.format[0]
+        ? queries.direct[2] ?? queries.direct[3] ?? queries.format[1] ?? ''
+        : queries.direct[3] ?? queries.format[1] ?? queries.direct[0] ?? ''
   const videoQueries = videoQueryCandidate && !channelQuerySet.has(videoQueryCandidate)
     ? uniqueStrings([videoQueryCandidate], 1, MAX_SEARCH_QUERY_LENGTH)
     : []
@@ -808,8 +811,9 @@ Classificações permitidas:
 
 Regras obrigatórias:
 - Avalie proposta editorial, público atendido, tipo de história/conteúdo, formatos, temas e audiência — NÃO palavras no título/descrição.
-- NÃO classifique como concorrente direto apenas porque o canal fala de dinheiro, trabalho, negócios ou finanças; isso só é concorrente direto se a proposta editorial, o tipo de conteúdo e o público forem equivalentes ao canal analisado.
+- Se o próprio canal analisado for de finanças, negócios, trabalho ou histórias desse universo, canais alinhados a esse território PODEM ser concorrentes diretos quando proposta editorial, tipo de conteúdo e público forem compatíveis. O que não se pode é classificar como direto apenas por mencionar dinheiro quando o território do canal analisado for outro.
 - NÃO classifique qualquer canal de entretenimento como referência de formato só porque "usa storytelling". Exija uma técnica/estrutura narrativa específica observável e explicável.
+- Na dúvida entre relevante e irrelevante, se existir conexão editorial plausível com pelo menos um pilar, tema, formato ou público do canal analisado, classifique como "adjacent", "format_reference" ou "direct_competitor" com confiança baixa/média em vez de "irrelevant". Reserve "irrelevant" para canais claramente fora do universo editorial (ex.: música/games/clipes aleatórios quando o canal não é desse segmento).
 - Canais de música/artistas/clipes só são relevantes se o perfil editorial do canal analisado tiver relação real com música/entretenimento musical; caso contrário, classifique como "irrelevant".
 - Um canal com milhões de inscritos não é relevante se não tiver relação editorial.
 - Em "relation_summary", dê justificativa ESPECÍFICA e convincente citando o que foi observado nos títulos/formatos/público (não use frases genéricas como "parece semelhante").
@@ -1436,6 +1440,7 @@ export async function runRadarEngine(options: RadarEngineOptions): Promise<Radar
     },
     ownIds,
     cachedChannels.length >= 6,
+    options.overrideQuery,
   )
   warnings.push(...discovery.warnings)
 
@@ -1450,7 +1455,7 @@ export async function runRadarEngine(options: RadarEngineOptions): Promise<Radar
     if (channel.classification !== 'adjacent' || cachedChannels.length < 12) addChannelId(channel.channel_id)
   }
   for (const id of discovery.channelIds) addChannelId(id)
-  const channelIdsToProcess = candidateChannelIds.slice(0, 16)
+  const channelIdsToProcess = candidateChannelIds.slice(0, 20)
 
   const exclusions: Record<string, number> = {
     own_channels: 0,
@@ -1556,7 +1561,7 @@ export async function runRadarEngine(options: RadarEngineOptions): Promise<Radar
     if (confDiff !== 0) return confDiff
     return (b.average_views ?? -1) - (a.average_views ?? -1)
   })
-  channelsApproved = channelsApproved.slice(0, 16)
+  channelsApproved = channelsApproved.slice(0, 20)
 
   if (options.channelSize && options.channelSize !== 'all') {
     channelsApproved = channelsApproved.filter((channel) => {

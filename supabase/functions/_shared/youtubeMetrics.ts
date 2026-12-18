@@ -476,7 +476,8 @@ export function classifyOutlierStatus(input: {
     input.viewsPerDay !== null &&
     input.viewsPerDay >= 500 &&
     input.ageDays !== null &&
-    input.ageDays <= 30
+    input.ageDays <= 30 &&
+    (input.vsr === null ? input.viewsPerDay >= 1000 : input.vsr >= 1.5)
   if (strongVsr || strongDaily) return 'oportunidade_promissoria'
   return 'dados_insuficientes'
 }

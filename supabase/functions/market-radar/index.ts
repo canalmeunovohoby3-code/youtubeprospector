@@ -150,7 +150,21 @@ Deno.serve(async (req) => {
         400,
       )
     }
-    const channelContext = channelId ? await loadChannelContext(auth.client, channelId) : null
+    let effectiveChannelId = channelId
+    if (!effectiveChannelId) {
+      // Se o usuário não escolheu canal, usa automaticamente o canal próprio conectado como perfil editorial.
+      const { data: owned } = await auth.client
+        .from('channels')
+        .select('id')
+        .eq('is_owned', true)
+        .order('created_at', { ascending: true })
+        .limit(1)
+        .maybeSingle()
+      if (owned?.id) effectiveChannelId = owned.id as string
+    }
+    const channelContext = effectiveChannelId
+      ? await loadChannelContext(auth.client, effectiveChannelId)
+      : null
     const profile = channelContext?.channel_profile ?? null
     const queryPlan = buildRadarQueryPlan(profile, queryInput)
     if (queryPlan.all_queries.length === 0) {
@@ -187,8 +201,8 @@ Deno.serve(async (req) => {
       .eq('kind', kind)
       .gte('started_at', runningCutoff)
       .limit(1)
-    runningQuery = channelId
-      ? runningQuery.eq('channel_id', channelId)
+    runningQuery = effectiveChannelId
+      ? runningQuery.eq('channel_id', effectiveChannelId)
       : runningQuery.is('channel_id', null)
     const { data: runningDuplicates } = await runningQuery
     if (Array.isArray(runningDuplicates) && runningDuplicates.length > 0) {
@@ -202,13 +216,13 @@ Deno.serve(async (req) => {
       .from('research_runs')
       .insert({
         user_id: auth.user.id,
-        channel_id: channelId,
+        channel_id: effectiveChannelId,
         kind,
         query,
         parameters: {
           sources: ['youtube_data_api_v3', 'firecrawl', 'deepseek'],
           criteria: OUTLIER_CRITERIA,
-          channel_id: channelId,
+          channel_id: effectiveChannelId,
           auto_profile: Boolean(profile),
           video_format: videoFormat,
           period_days: periodDays,
@@ -251,7 +265,7 @@ Deno.serve(async (req) => {
     const [youtube, web] = await Promise.all([
       runRadarEngine({
         client: auth.client,
-        channelId,
+        channelId: effectiveChannelId,
         channelContext: channelContext
           ? {
               title: channelContext.title,
@@ -327,7 +341,7 @@ Deno.serve(async (req) => {
         original_length: item.original_length,
         generated: item.generated,
       })),
-      channel_id: channelId,
+      channel_id: effectiveChannelId,
       channel_profile_used: Boolean(profile),
       channels,
       videos,
