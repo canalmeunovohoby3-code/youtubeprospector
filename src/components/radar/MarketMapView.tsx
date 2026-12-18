@@ -643,6 +643,63 @@ export function MarketMapView({ run }: { run: ResearchRun }) {
               ) : null}
             </div>
           ) : null}
+          {segment.editorial_pillars.length > 0 ||
+          segment.narrative_types.length > 0 ||
+          segment.title_characteristics.length > 0 ||
+          segment.visual_style.length > 0 ||
+          segment.language_style ? (
+            <div className="grid gap-4 border-t border-line/70 pt-4 md:grid-cols-2 xl:grid-cols-4">
+              {segment.editorial_pillars.length > 0 ? (
+                <div>
+                  <p className="text-[10px] font-semibold tracking-[0.14em] text-faint uppercase">
+                    Pilares editoriais
+                  </p>
+                  <ul className="mt-2 space-y-1 text-[13px] leading-relaxed text-muted">
+                    {segment.editorial_pillars.map((item, index) => (
+                      <li key={`${item}-${index}`}>• {item}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+              {segment.narrative_types.length > 0 ? (
+                <div>
+                  <p className="text-[10px] font-semibold tracking-[0.14em] text-faint uppercase">
+                    Tipos de narrativa
+                  </p>
+                  <ul className="mt-2 space-y-1 text-[13px] leading-relaxed text-muted">
+                    {segment.narrative_types.map((item, index) => (
+                      <li key={`${item}-${index}`}>• {item}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+              {segment.title_characteristics.length > 0 ? (
+                <div>
+                  <p className="text-[10px] font-semibold tracking-[0.14em] text-faint uppercase">
+                    Características dos títulos
+                  </p>
+                  <ul className="mt-2 space-y-1 text-[13px] leading-relaxed text-muted">
+                    {segment.title_characteristics.map((item, index) => (
+                      <li key={`${item}-${index}`}>• {item}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+              {segment.visual_style.length > 0 || segment.language_style ? (
+                <div>
+                  <p className="text-[10px] font-semibold tracking-[0.14em] text-faint uppercase">
+                    Estilo visual e linguagem
+                  </p>
+                  <ul className="mt-2 space-y-1 text-[13px] leading-relaxed text-muted">
+                    {segment.visual_style.map((item, index) => (
+                      <li key={`${item}-${index}`}>• {item}</li>
+                    ))}
+                    {segment.language_style ? <li>• {segment.language_style}</li> : null}
+                  </ul>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           {segment.cadence.videos_analyzed > 0 ? (
             <div className="border-t border-line/70 pt-3">
               <p className="text-[10px] font-semibold tracking-[0.14em] text-faint uppercase">

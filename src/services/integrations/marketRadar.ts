@@ -6,10 +6,16 @@ export async function runMarketRadar(input: {
   query?: string
   kind: RadarKind
   channel_id?: string | null
+  video_format?: 'long' | 'short' | 'any'
+  period_days?: number | null
+  channel_size?: string | null
 }): Promise<{ run: ResearchRun }> {
   const body: Record<string, unknown> = { kind: input.kind }
   if (input.query?.trim()) body.query = input.query.trim()
   if (input.channel_id) body.channel_id = input.channel_id
+  if (input.video_format) body.video_format = input.video_format
+  if (input.period_days) body.period_days = input.period_days
+  if (input.channel_size && input.channel_size !== 'all') body.channel_size = input.channel_size
   return invokeEdgeFunction<{ run: ResearchRun }>('market-radar', body)
 }
 

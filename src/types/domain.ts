@@ -16,6 +16,8 @@ export type OperationLog = Tables<'operation_logs'>
 
 export type ChannelWithSettings = Channel & {
   channel_settings: ChannelSettings | null
+  channel_profile?: Record<string, unknown> | null
+  profile_generated_at?: string | null
 }
 
 export type ProjectWithChannel = VideoProject & {

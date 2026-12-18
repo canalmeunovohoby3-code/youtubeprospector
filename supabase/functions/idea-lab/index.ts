@@ -21,6 +21,7 @@ import {
   isObject,
   loadChannelContext,
   parseModelJsonObject,
+  recentIdeasContext,
   recentResearchContext,
 } from '../_shared/studioHelpers.ts'
 
@@ -55,6 +56,7 @@ function buildContextPrompt(context: {
   channel: unknown
   research: unknown[]
   competitors: unknown[]
+  existing_ideas?: unknown[]
 }): string {
   return `Contexto real disponível na plataforma:
 ${JSON.stringify(context, null, 2)}
@@ -64,7 +66,8 @@ Regras obrigatórias:
 - Nunca invente métricas, números, canais, vídeos, tendências ou fontes. Se os dados de mercado forem insuficientes, declare essa limitação na justificativa e nas evidências (lista vazia).
 - Em "evidence" e "grounded_in", cite apenas IDs, títulos ou URLs presentes no contexto.
 - Se "channel.channel_profile.confidence" for "baixa", trate nicho/subnichos como hipótese e não apresente certezas.
-- Respeite rigorosamente a identidade editorial do canal presente em "channel" (channel_profile, editorial_identity, narrative_visual_characteristics, audience, tone, pillars, notes): mantenha personagem recorrente, estilo visual e universo editorial quando existirem. O dinheiro pode fazer parte da história, mas não precisa ser o assunto principal.
+- Respeite rigorosamente a identidade editorial do canal presente em "channel" (channel_profile, identity_declared, identity_observed, identity_inferred, editorial_identity, editorial_pillars, narrative_visual_characteristics, audience, tone, pillars, notes). Quando houver identidade declarada e amostra pequena de vídeos, priorize a identidade declarada.
+- Não repita títulos, premissas ou ângulos das ideias existentes listadas em "existing_ideas"; proponha ideias originais e suficientemente diferentes.
 - Sugira ideias originais e específicas, com título, premissa, gancho, desenvolvimento, diferencial, pontos fortes, dificuldades de produção, público e potencial justificado.`
 }
 
@@ -154,9 +157,10 @@ Deno.serve(async (req) => {
       const limit = clampInt(body.limit, 1, 6, 4)
 
       const channel = await loadChannelContext(auth.client, channelId)
-      const [research, competitors] = await Promise.all([
+      const [research, competitors, existingIdeas] = await Promise.all([
         recentResearchContext(auth.client, 3),
         competitorInsightsContext(auth.client, 3),
+        recentIdeasContext(auth.client, channelId, 8),
       ])
 
       if (topicRaw.length < 2 && research.length === 0 && competitors.length === 0) {
@@ -184,6 +188,7 @@ Seja conciso (no máximo 2 frases por campo textual).`
               channel,
               research,
               competitors,
+              existing_ideas: existingIdeas,
             }),
           },
         ],
@@ -393,9 +398,10 @@ Seja conciso (no máximo 2 frases por campo textual).`
       const channel = resolvedChannelId
         ? await loadChannelContext(auth.client, resolvedChannelId)
         : null
-      const [research, competitors] = await Promise.all([
+      const [research, competitors, existingIdeas] = await Promise.all([
         recentResearchContext(auth.client, 3),
         competitorInsightsContext(auth.client, 3),
+        recentIdeasContext(auth.client, resolvedChannelId || null, 8),
       ])
       const compactResearch = research
         .filter((item) => (item as { id?: unknown }).id !== researchRunId)
@@ -413,10 +419,10 @@ REGRA FUNDAMENTAL — NÃO COPIAR:
 
 IDENTIDADE DO CANAL:
 - Se channel.channel_profile.confidence for "baixa" (ou o perfil for derivado de resultado antigo), trate nicho/subnichos como hipótese e não afirme certezas.
-- Respeite rigorosamente a identidade editorial presente em channel (channel_profile, editorial_identity, narrative_visual_characteristics, audience, tone, pillars, notes, description).
-- Se o canal usa personagem recorrente e formato ilustrado/animação 2D com storytelling, toda ideia deve preservar esse universo e estilo.
-- O dinheiro pode fazer parte da história, mas não precisa ser o assunto principal; priorize experiências, decisões e situações da vida real compatíveis com o perfil do canal.
-- Não transforme o canal em um canal tradicional de educação financeira se o perfil indicar narrativa/entretenimento/experiências.
+- Respeite rigorosamente a identidade editorial presente em channel (channel_profile, identity_declared, identity_observed, identity_inferred, editorial_identity, editorial_pillars, narrative_visual_characteristics, audience, tone, pillars, notes, description). Quando houver identidade declarada e amostra pequena de vídeos, priorize a identidade declarada.
+- Preserve o personagem recorrente, estilo visual e universo editorial identificados no perfil, quando existirem; se o perfil não indicar isso, siga o formato/estilo real do canal.
+- Não transforme o canal em um tipo de conteúdo diferente do perfil identificado/declarado (ex.: educação financeira tradicional) se o perfil indicar outro posicionamento.
+- Não repita títulos, premissas, personagens ou ângulos de ideias já existentes em existing_ideas; proponha uma proposta original e diferente.
 
 DADOS REAIS:
 - Use somente dados reais do contexto. Nunca invente métricas, canais, vídeos ou fontes.
@@ -458,6 +464,7 @@ Seja objetivo: textos curtos, exceto development_summary que pode ter até 4 fra
         reference_video: reference,
         other_recent_research: compactResearch,
         competitors,
+        existing_ideas: existingIdeas,
       }
 
       const referenceTitleKey = normalizeTitleKey(referenceTitle)

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { Flame, Radar, RefreshCw, Search } from 'lucide-react'
 import { MarketMapView } from '@/components/radar/MarketMapView'
@@ -70,31 +70,25 @@ export function ResearchSection() {
   )
   const [filter, setFilter] = useState<KindFilter>('all')
   const [query, setQuery] = useState('')
-  const [kind, setKind] = useState<RadarKind>('niche_scan')
+  const [kind, setKind] = useState<RadarKind>('outlier_scan')
+  const [radarVideoFormat, setRadarVideoFormat] = useState<'long' | 'short' | 'any'>('long')
+  const [radarPeriod, setRadarPeriod] = useState('any')
+  const [radarChannelSize, setRadarChannelSize] = useState('all')
   const [running, setRunning] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [mapChannelId, setMapChannelId] = useState('')
+  const [mapChannelId, setMapChannelId] = useState<string | null>(null)
   const [mapReference, setMapReference] = useState('')
   const [mapping, setMapping] = useState(false)
   const [mapError, setMapError] = useState<string | null>(null)
-  const [radarChannelId, setRadarChannelId] = useState('')
+  const [radarChannelId, setRadarChannelId] = useState<string | null>(null)
 
   const runs = data?.runs ?? EMPTY_RUNS
   const channels = data?.channels ?? []
 
-  useEffect(() => {
-    if (!selectedId && runs.length > 0) {
-      setSelectedId(runs[0].id)
-    }
-  }, [runs, selectedId])
-
-  useEffect(() => {
-    if (!mapChannelId && channels.length > 0) {
-      const preferred = channels.find((channel) => channel.is_owned) ?? channels[0]
-      setMapChannelId(preferred.id)
-    }
-  }, [channels, mapChannelId])
+  const defaultChannelId = (channels.find((channel) => channel.is_owned) ?? channels[0])?.id ?? ''
+  const selectedMapChannelId = mapChannelId === null ? defaultChannelId : mapChannelId
+  const selectedRadarChannelId = radarChannelId === null ? defaultChannelId : radarChannelId
 
   const counts: Record<KindFilter, number> = {
     all: runs.length,
@@ -113,7 +107,7 @@ export function ResearchSection() {
 
   const handleMapChannel = async () => {
     const reference = mapReference.trim()
-    if (!mapChannelId && !reference) {
+    if (!selectedMapChannelId && !reference) {
       setMapError('Selecione um canal cadastrado ou informe um link/@handle/ID do YouTube.')
       return
     }
@@ -122,7 +116,7 @@ export function ResearchSection() {
     try {
       const { run } = reference
         ? await mapChannelMarket({ youtube_channel: reference })
-        : await mapChannelMarket(mapChannelId)
+        : await mapChannelMarket(selectedMapChannelId)
       setSelectedId(run.id)
       setFilter('all')
       setMapReference('')
@@ -148,7 +142,7 @@ export function ResearchSection() {
     event.preventDefault()
     setSubmitError(null)
     const cleanQuery = query.trim()
-    if (cleanQuery.length < 2 && !radarChannelId) {
+    if (cleanQuery.length < 2 && !selectedRadarChannelId) {
       setSubmitError(
         'Informe um nicho, subnicho ou palavra-chave com pelo menos 2 caracteres ou selecione um canal para identificar o nicho automaticamente.',
       )
@@ -159,7 +153,10 @@ export function ResearchSection() {
       const { run } = await runMarketRadar({
         query: cleanQuery || undefined,
         kind,
-        channel_id: radarChannelId || null,
+        channel_id: selectedRadarChannelId || null,
+        video_format: radarVideoFormat,
+        period_days: radarPeriod === 'any' ? null : Number(radarPeriod),
+        channel_size: radarChannelSize === 'all' ? null : radarChannelSize,
       })
       setSelectedId(run.id)
       setFilter('all')
@@ -213,7 +210,7 @@ export function ResearchSection() {
               <Field label="Canal cadastrado" htmlFor="radar-map-channel">
                 <Select
                   id="radar-map-channel"
-                  value={mapChannelId}
+                  value={selectedMapChannelId}
                   onChange={(event) => setMapChannelId(event.target.value)}
                   disabled={previewMode || mapping || loading}
                 >
@@ -242,7 +239,7 @@ export function ResearchSection() {
               <Button
                 onClick={() => void handleMapChannel()}
                 loading={mapping}
-                disabled={previewMode || mapping || running || (!mapChannelId && mapReference.trim().length === 0)}
+                disabled={previewMode || mapping || running || (!selectedMapChannelId && mapReference.trim().length === 0)}
                 title={previewMode ? 'Disponível com sessão autenticada' : undefined}
               >
                 {!mapping ? <Radar className="h-4 w-4" aria-hidden /> : null}
@@ -287,9 +284,10 @@ export function ResearchSection() {
                 Nova pesquisa de mercado
               </h2>
               <p className="mt-1 text-[13px] leading-relaxed text-muted">
-                Busca vídeos com desempenho real acima do esperado em canais novos, pequenos, médios,
-                estabelecidos e em crescimento. Selecione um canal com perfil identificado para o
-                Radar descobrir o nicho automaticamente, sem digitar o tema.
+                Descobre primeiro os canais editorialmente relevantes (concorrentes diretos e
+                referências de formato) e depois avalia os vídeos com relevância separada do
+                desempenho. Basta selecionar o canal: as consultas são geradas automaticamente pelo
+                perfil editorial, sem preencher nicho ou palavras-chave.
               </p>
             </div>
           </div>
@@ -310,11 +308,11 @@ export function ResearchSection() {
               </Select>
             </Field>
             <Field
-              label="Nicho, subnicho ou palavra-chave"
+              label="Refinar por tema (opcional)"
               htmlFor="radar-query"
               hint={
-                radarChannelId
-                  ? `${query.trim().length}/120 · opcional com canal selecionado`
+                selectedRadarChannelId
+                  ? `${query.trim().length}/120 · deixe vazio para usar o perfil do canal`
                   : `${query.trim().length}/120`
               }
             >
@@ -328,9 +326,9 @@ export function ResearchSection() {
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder={
-                    radarChannelId
+                    selectedRadarChannelId
                       ? 'Deixe vazio para usar o perfil do canal'
-                      : 'Ex.: finanças pessoais para iniciantes'
+                      : 'Ex.: histórias de vida, tecnologia, viagens'
                   }
                   maxLength={120}
                   className="pl-10"
@@ -341,7 +339,7 @@ export function ResearchSection() {
             <Field label="Canal (opcional)" htmlFor="radar-channel-profile" hint="identifica o nicho automaticamente">
               <Select
                 id="radar-channel-profile"
-                value={radarChannelId}
+                value={selectedRadarChannelId}
                 onChange={(event) => setRadarChannelId(event.target.value)}
                 disabled={previewMode || running}
               >
@@ -363,19 +361,61 @@ export function ResearchSection() {
               Pesquisar
             </Button>
           </div>
+          <div className="grid gap-3 sm:grid-cols-3 lg:max-w-3xl">
+            <Field label="Formato" htmlFor="radar-video-format">
+              <Select
+                id="radar-video-format"
+                value={radarVideoFormat}
+                onChange={(event) => setRadarVideoFormat(event.target.value as 'long' | 'short' | 'any')}
+                disabled={previewMode || running}
+              >
+                <option value="long">Vídeos longos (sem Shorts)</option>
+                <option value="short">Shorts</option>
+                <option value="any">Todos os formatos</option>
+              </Select>
+            </Field>
+            <Field label="Período de publicação" htmlFor="radar-period">
+              <Select
+                id="radar-period"
+                value={radarPeriod}
+                onChange={(event) => setRadarPeriod(event.target.value)}
+                disabled={previewMode || running}
+              >
+                <option value="any">Qualquer período</option>
+                <option value="30">Últimos 30 dias</option>
+                <option value="90">Últimos 90 dias</option>
+                <option value="365">Últimos 12 meses</option>
+              </Select>
+            </Field>
+            <Field label="Tamanho do canal" htmlFor="radar-channel-size">
+              <Select
+                id="radar-channel-size"
+                value={radarChannelSize}
+                onChange={(event) => setRadarChannelSize(event.target.value)}
+                disabled={previewMode || running}
+              >
+                <option value="all">Todos os tamanhos</option>
+                <option value="novo">Novo</option>
+                <option value="pequeno">Pequeno</option>
+                <option value="medio">Médio</option>
+                <option value="estabelecido">Estabelecido</option>
+                <option value="crescendo">Em crescimento</option>
+              </Select>
+            </Field>
+          </div>
           <p className="text-[11px] leading-relaxed text-faint">
-            Se o canal selecionado ainda não tiver perfil de mercado identificado, o Radar usa o nicho
-            cadastrado/descrição. Para um perfil completo, gere primeiro o Mapa de mercado automático
-            do canal.
+            Controles opcionais de refinamento. O Radar usa o perfil editorial salvo do canal (identidade
+            declarada + observada + inferida), exclui o próprio canal pelos IDs reais e não repete a
+            análise do canal a cada pesquisa. Para atualizar o perfil, gere novamente o Mapa de Mercado.
           </p>
 
           {running ? (
             <div className="flex items-start gap-2.5 rounded-xl border border-brand-400/20 bg-brand-500/[0.06] px-3.5 py-3 text-xs leading-relaxed text-ink-soft">
               <Spinner className="mt-0.5 shrink-0" />
               <span>
-                Executando a pesquisa real: coleta na YouTube Data API v3, coleta complementar no
-                Firecrawl, interpretação no DeepSeek e gravação no histórico. Aguarde alguns
-                segundos…
+                Etapas: perfil editorial → plano de consultas → descoberta e triagem de canais →
+                análise dos vídeos dos canais aprovados → relevância editorial + desempenho →
+                oportunidades. Isso pode levar alguns segundos.
               </span>
             </div>
           ) : null}

@@ -37,9 +37,15 @@ export const defaultChannelSettings: ChannelSettingsInput = {
 
 export async function listChannels(): Promise<ChannelWithSettings[]> {
   const client = requireSupabase()
-  const [channelsResult, settingsResult] = await Promise.all([
+  const [channelsResult, settingsResult, profilesResult] = await Promise.all([
     client.from('channels').select('*').order('created_at', { ascending: false }),
     client.from('channel_settings').select('*'),
+    client
+      .from('research_runs')
+      .select('channel_id,result,created_at')
+      .eq('kind', 'channel_map')
+      .eq('status', 'completed')
+      .order('created_at', { ascending: false }),
   ])
   if (channelsResult.error) throw channelsResult.error
   if (settingsResult.error) throw settingsResult.error
@@ -48,11 +54,37 @@ export async function listChannels(): Promise<ChannelWithSettings[]> {
   for (const settings of settingsResult.data ?? []) {
     settingsByChannel.set(settings.channel_id, settings)
   }
+  const profileByChannel = new Map<string, { profile: Record<string, unknown>; generated_at: string }>()
+  for (const run of profilesResult.data ?? []) {
+    const channelId = typeof run.channel_id === 'string' ? run.channel_id : ''
+    if (!channelId || profileByChannel.has(channelId)) continue
+    const result =
+      run.result && typeof run.result === 'object' && !Array.isArray(run.result)
+        ? (run.result as Record<string, unknown>)
+        : null
+    if (!result) continue
+    const rawProfile =
+      result.channel_profile && typeof result.channel_profile === 'object' && !Array.isArray(result.channel_profile)
+        ? (result.channel_profile as Record<string, unknown>)
+        : result.segment && typeof result.segment === 'object' && !Array.isArray(result.segment)
+          ? (result.segment as Record<string, unknown>)
+          : null
+    if (!rawProfile) continue
+    profileByChannel.set(channelId, {
+      profile: rawProfile,
+      generated_at: typeof run.created_at === 'string' ? run.created_at : '',
+    })
+  }
 
-  return (channelsResult.data ?? []).map((channel) => ({
-    ...channel,
-    channel_settings: settingsByChannel.get(channel.id) ?? null,
-  }))
+  return (channelsResult.data ?? []).map((channel) => {
+    const profileInfo = profileByChannel.get(channel.id)
+    return {
+      ...channel,
+      channel_settings: settingsByChannel.get(channel.id) ?? null,
+      channel_profile: profileInfo?.profile ?? null,
+      profile_generated_at: profileInfo?.generated_at ?? null,
+    }
+  })
 }
 
 export async function listChannelsLite(): Promise<ChannelLite[]> {

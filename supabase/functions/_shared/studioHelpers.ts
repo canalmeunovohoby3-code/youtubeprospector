@@ -1,8 +1,22 @@
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2'
+import {
+  buildDeclaredIdentity,
+  normalizeEditorialProfile,
+  stringList,
+  uniqueStrings,
+} from './channelIntelligence.ts'
 import { HttpError } from './http.ts'
 
 export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+export function uniqueTextList(values: unknown[], limit = 20, maxLength = 160): string[] {
+  return uniqueStrings(values, limit, maxLength)
+}
+
+export function textList(value: unknown, limit = 20, maxLength = 160): string[] {
+  return stringList(value, limit, maxLength)
 }
 
 export function parseModelJsonObject(content: string, label = 'DeepSeek'): Record<string, unknown> {
@@ -56,6 +70,9 @@ export function clampInt(value: unknown, min: number, max: number, fallback: num
 
 export type ChannelContext = {
   channel_id: string | null
+  youtube_channel_id?: string | null
+  handle?: string | null
+  url?: string | null
   title: string | null
   niche: string | null
   description?: string | null
@@ -67,6 +84,7 @@ export type ChannelContext = {
   duration_minutes: number | null
   monetization_goal: string | null
   notes: string | null
+  declared_identity?: Record<string, unknown> | null
   channel_profile?: Record<string, unknown> | null
   segment?: Record<string, unknown> | null
   profile_generated_at?: string | null
@@ -141,6 +159,9 @@ export async function loadChannelContext(
   if (!channelId) {
     return {
       channel_id: null,
+      youtube_channel_id: null,
+      handle: null,
+      url: null,
       title: null,
       niche: null,
       description: null,
@@ -152,6 +173,7 @@ export async function loadChannelContext(
       duration_minutes: null,
       monetization_goal: null,
       notes: null,
+      declared_identity: buildDeclaredIdentity(null, null),
       channel_profile: null,
       segment: null,
       profile_generated_at: null,
@@ -171,9 +193,33 @@ export async function loadChannelContext(
     .eq('channel_id', channelId)
     .maybeSingle()
   const latestProfile = await loadLatestChannelProfile(client, channelId)
+  const declaredIdentity = buildDeclaredIdentity(channel, settings)
+  const baseProfile =
+    latestProfile?.profile ??
+    (latestProfile?.segment
+      ? {
+          derived_from_legacy_result: true,
+          main_niche: latestProfile.segment.main_segment ?? null,
+          subniches: latestProfile.segment.subsegments ?? [],
+          content_formats: latestProfile.segment.content_formats ?? [],
+          audience: latestProfile.segment.audience_characteristics ?? [],
+          competing_channels_and_formats:
+            latestProfile.segment.competing_channels_and_formats ?? [],
+          confidence: latestProfile.segment.confidence ?? 'media',
+          confidence_reason: latestProfile.segment.confidence_reason ?? null,
+        }
+      : {})
+  const channelProfile =
+    latestProfile || Object.keys(baseProfile).length > 0
+      ? normalizeEditorialProfile(baseProfile, channel, settings, latestProfile?.segment ?? null)
+      : null
 
   return {
     channel_id: channel.id as string,
+    youtube_channel_id:
+      typeof channel.youtube_channel_id === 'string' ? channel.youtube_channel_id : null,
+    handle: typeof channel.handle === 'string' ? channel.handle : null,
+    url: typeof channel.url === 'string' ? channel.url : null,
     title: (channel.title as string | null) ?? null,
     niche: (channel.niche as string | null) ?? null,
     description: (channel.description as string | null) ?? null,
@@ -191,10 +237,56 @@ export async function loadChannelContext(
     monetization_goal:
       (settings?.monetization_goal as string | null | undefined) ?? null,
     notes: (settings?.notes as string | null | undefined) ?? null,
-    channel_profile: latestProfile?.profile ?? null,
+    declared_identity: declaredIdentity,
+    channel_profile: channelProfile,
     segment: latestProfile?.segment ?? null,
     profile_generated_at: latestProfile?.generated_at ?? null,
   }
+}
+
+export async function loadOwnedChannelIdentifiers(
+  client: SupabaseClient,
+  userId: string,
+): Promise<Array<{ id: string; youtube_channel_id: string | null; title: string | null }>> {
+  const { data } = await client
+    .from('channels')
+    .select('id,title,youtube_channel_id,is_owned')
+    .eq('user_id', userId)
+    .eq('is_owned', true)
+  return (data ?? [])
+    .filter((row) => isObject(row))
+    .map((row) => ({
+      id: String(row.id ?? ''),
+      youtube_channel_id:
+        typeof row.youtube_channel_id === 'string' && row.youtube_channel_id.trim()
+          ? row.youtube_channel_id.trim()
+          : null,
+      title: typeof row.title === 'string' ? row.title : null,
+    }))
+    .filter((row) => row.id)
+}
+
+export async function recentIdeasContext(
+  client: SupabaseClient,
+  channelId: string | null | undefined,
+  limit = 8,
+): Promise<Array<{ id: string; title: string; hook: string | null; angle: string | null }>> {
+  let query = client
+    .from('content_ideas')
+    .select('id,title,hook,angle,channel_id,created_at')
+    .order('created_at', { ascending: false })
+    .limit(limit)
+  if (channelId) query = query.eq('channel_id', channelId)
+  const { data } = await query
+  return (data ?? [])
+    .filter((row) => isObject(row))
+    .map((row) => ({
+      id: String(row.id ?? ''),
+      title: typeof row.title === 'string' ? row.title : '',
+      hook: typeof row.hook === 'string' ? row.hook : null,
+      angle: typeof row.angle === 'string' ? row.angle : null,
+    }))
+    .filter((row) => row.id && row.title)
 }
 
 export async function recentResearchContext(client: SupabaseClient, limit = 3): Promise<unknown[]> {
@@ -209,8 +301,13 @@ export async function recentResearchContext(client: SupabaseClient, limit = 3): 
     const result = (run.result ?? {}) as Record<string, unknown>
     const analysis = (result.analysis ?? {}) as Record<string, unknown>
     const videos = Array.isArray(result.videos) ? (result.videos as Array<Record<string, unknown>>) : []
-    const channelProfile = isObject(result.channel_profile) ? result.channel_profile : null
+    const storedProfile = isObject(result.channel_profile) ? result.channel_profile : null
     const segment = isObject(result.segment) ? result.segment : null
+    const channelRow = isObject(result.channel) ? result.channel : null
+    const channelProfile =
+      storedProfile || segment
+        ? normalizeEditorialProfile(storedProfile, channelRow, null, segment)
+        : null
     return {
       id: run.id,
       kind: run.kind,
@@ -242,7 +339,10 @@ export async function recentResearchContext(client: SupabaseClient, limit = 3): 
 
 export async function competitorInsightsContext(client: SupabaseClient, limit = 3): Promise<unknown[]> {
   const [channelsRes, monitorsRes, snapshotsRes] = await Promise.all([
-    client.from('channels').select('id,title,is_owned,niche').eq('is_owned', false),
+    client
+      .from('channels')
+      .select('id,title,is_owned,niche,handle,description,youtube_channel_id')
+      .eq('is_owned', false),
     client.from('channel_monitors').select('id,channel_id'),
     client
       .from('channel_snapshots')
@@ -268,9 +368,23 @@ export async function competitorInsightsContext(client: SupabaseClient, limit = 
     const metrics = (snapshot.metrics ?? {}) as Record<string, unknown>
     const raw = (snapshot.raw_data ?? {}) as Record<string, unknown>
     const videos = Array.isArray(raw.videos) ? (raw.videos as Array<Record<string, unknown>>) : []
+    const latestProfile = await loadLatestChannelProfile(client, channelId)
+    const profile = latestProfile?.profile ?? null
     context.push({
+      channel_id: channelId,
       channel_title: channel.title,
-      niche: channel.niche,
+      handle: channel.handle ?? null,
+      niche: profile?.main_niche ?? channel.niche ?? null,
+      editorial_identity:
+        typeof profile?.editorial_identity === 'string' ? profile.editorial_identity : null,
+      editorial_pillars: Array.isArray(profile?.editorial_pillars) ? profile.editorial_pillars : [],
+      content_formats: Array.isArray(profile?.content_formats) ? profile.content_formats : [],
+      audience: Array.isArray(profile?.audience) ? profile.audience : [],
+      identity_declared: profile?.identity_declared ?? null,
+      identity_observed: profile?.identity_observed ?? null,
+      identity_inferred: profile?.identity_inferred ?? null,
+      confidence: profile?.confidence ?? null,
+      profile_updated_at: latestProfile?.generated_at ?? null,
       subscribers: metrics.subscriber_count,
       total_views: metrics.view_count,
       videos: videos.slice(0, 6).map((video) => ({

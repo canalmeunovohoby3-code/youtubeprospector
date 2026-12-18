@@ -76,6 +76,57 @@ export type RadarVideo = {
   outlier_reasons: string[]
   is_small_channel: boolean
   source: 'youtube_data_api_v3'
+  category_id?: string | null
+  video_format?: 'long' | 'short' | 'unknown'
+  relevance?: 'alta' | 'media' | 'baixa'
+  relevance_reason?: string
+  editorial_fit?: string
+  reference_type?: RadarChannelClassification
+  performance_level?:
+    | 'excepcional'
+    | 'acima_do_habitual'
+    | 'dentro_do_padrao'
+    | 'abaixo_do_habitual'
+    | 'dados_insuficientes'
+  data_origin?: 'youtube_data_api_v3' | 'cache'
+  cached_at?: string | null
+  ai_interpretation?: boolean
+}
+
+export type RadarChannelClassification =
+  | 'direct_competitor'
+  | 'format_reference'
+  | 'adjacent'
+  | 'irrelevant'
+
+export type RadarChannel = {
+  channel_id: string
+  title: string
+  handle: string | null
+  url: string
+  thumbnail_url: string | null
+  description: string | null
+  country: string | null
+  published_at: string | null
+  subscriber_count: number | null
+  hidden_subscriber_count: boolean
+  video_count: number | null
+  view_count: number | null
+  uploads_playlist_id: string | null
+  topic_categories: string[]
+  classification: RadarChannelClassification
+  reference_type: RadarChannelClassification
+  confidence: 'alta' | 'media' | 'baixa'
+  relation_summary: string
+  detected_niche: string
+  detected_formats: string[]
+  evidence_video_ids: string[]
+  sample_video_titles: string[]
+  channel_stage: RadarVideo['channel_stage']
+  growth_status: RadarVideo['growth_status']
+  growth_multiplier: number | null
+  average_views: number | null
+  data_origin: 'youtube_data_api_v3'
 }
 
 export type RadarWebSource = {
@@ -110,7 +161,16 @@ export type RadarAnalysis = {
 }
 
 type YouTubeSearchResponse = {
-  items?: Array<{ id?: { videoId?: string } }>
+  items?: Array<{
+    id?: { videoId?: string; channelId?: string }
+    snippet?: {
+      channelId?: string
+      title?: string
+      description?: string
+      publishedAt?: string
+      thumbnails?: { high?: { url?: string }; medium?: { url?: string }; default?: { url?: string } }
+    }
+  }>
 }
 
 type YouTubeVideoItem = {
@@ -121,6 +181,8 @@ type YouTubeVideoItem = {
     channelId?: string
     channelTitle?: string
     publishedAt?: string
+    categoryId?: string
+    tags?: string[]
     thumbnails?: {
       high?: { url?: string }
       medium?: { url?: string }

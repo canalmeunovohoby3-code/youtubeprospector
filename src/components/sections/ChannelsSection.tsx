@@ -402,8 +402,27 @@ function ChannelCard({
               <Badge tone={channel.is_owned ? 'success' : 'neutral'}>
                 {channel.is_owned ? 'Meu canal' : 'Concorrente'}
               </Badge>
-              {channel.niche ? <Badge tone="brand">{channel.niche}</Badge> : null}
+              {(() => {
+                const profileNiche =
+                  typeof channel.channel_profile?.main_niche === 'string'
+                    ? channel.channel_profile.main_niche
+                    : typeof channel.channel_profile?.main_segment === 'string'
+                      ? channel.channel_profile.main_segment
+                      : null
+                const nicheLabel = profileNiche || channel.niche
+                return nicheLabel ? <Badge tone="brand">{nicheLabel}</Badge> : null
+              })()}
+              {channel.channel_profile ? <Badge tone="success">Perfil editorial ativo</Badge> : null}
             </div>
+            {(() => {
+              const identity =
+                typeof channel.channel_profile?.editorial_identity === 'string'
+                  ? channel.channel_profile.editorial_identity
+                  : null
+              return identity ? (
+                <p className="mt-2 line-clamp-2 text-[11px] leading-relaxed text-faint">{identity}</p>
+              ) : null
+            })()}
           </div>
         </div>
 

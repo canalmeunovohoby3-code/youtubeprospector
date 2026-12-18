@@ -293,9 +293,24 @@ export function CompetitorsSection() {
                         <h3 className="font-display text-base font-semibold text-ink">
                           {channel.title}
                         </h3>
-                        {channel.niche ? <Badge tone="brand">{channel.niche}</Badge> : null}
+                        {(() => {
+                          const profileNiche =
+                            typeof channel.channel_profile?.main_niche === 'string'
+                              ? channel.channel_profile.main_niche
+                              : typeof channel.channel_profile?.main_segment === 'string'
+                                ? channel.channel_profile.main_segment
+                                : null
+                          const nicheLabel = profileNiche || channel.niche
+                          return nicheLabel ? <Badge tone="brand">{nicheLabel}</Badge> : null
+                        })()}
+                        {channel.channel_profile ? <Badge tone="success">Perfil editorial</Badge> : null}
                         <Badge tone="neutral">Dados públicos</Badge>
                       </div>
+                      {typeof channel.channel_profile?.editorial_identity === 'string' ? (
+                        <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-muted">
+                          {channel.channel_profile.editorial_identity}
+                        </p>
+                      ) : null}
                       <p className="mt-1 text-xs text-muted">
                         {channel.handle ?? 'Sem @handle'}
                         {channel.youtube_channel_id ? ` · ${channel.youtube_channel_id}` : ' · sem ID cadastrado'}

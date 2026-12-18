@@ -177,7 +177,7 @@ Deno.serve(async (req) => {
       const scriptSystem = `${buildSystemPrompt(getAgent('script-writer'), 'json')}
 
 Você está gerando um roteiro completo no Estúdio de Roteiros.
-Respeite rigorosamente as configurações e a identidade editorial do canal (channel_profile, editorial_identity, narrative_visual_characteristics, nicho, público-alvo, tom de voz, idioma e pilares) e o idioma solicitado: ${language}.
+Respeite rigorosamente as configurações e a identidade editorial do canal (channel_profile, identity_declared, identity_observed, identity_inferred, editorial_identity, editorial_pillars, narrative_visual_characteristics, nicho, público-alvo, tom de voz, idioma e pilares) e o idioma solicitado: ${language}. Quando houver identidade declarada e amostra pequena de vídeos, priorize a identidade declarada.
 Se a ideia vinculada tiver premissa, development_summary, differentiation e reference_analysis, siga a ideia aprovada e mantenha coerência com a identidade do canal. Se houver um vídeo de referência (idea.analysis.reference), use-o SOMENTE como referência de mercado: NÃO copie título, roteiro, personagens, thumbnail, desenvolvimento narrativo específico nem estrutura criativa particular da referência.
 Duração alvo: aproximadamente ${duration} minutos (cerca de ${duration * 135} palavras no corpo do roteiro).
 Estrutura obrigatória: introdução/gancho, desenvolvimento com transições, clímax/payoff e conclusão com CTA. Trabalhe retenção, curiosidade e ritmo narrativo.
@@ -317,6 +317,7 @@ Retorne exclusivamente JSON:
       const publicationSystem = `${buildSystemPrompt(getAgent('title-seo-specialist'), 'json')}
 
 Você também atua como diretor de thumbnails (${getAgent('thumbnail-prompt-artist').name}). Produza o pacote de publicação de um vídeo alinhando título, thumbnail e promessa do roteiro.
+Use a inteligência editorial central do canal em "channel" (channel_profile, identity_declared, identity_observed, identity_inferred, editorial_identity, editorial_pillars, visual_style, title_characteristics, thumbnail_characteristics, narrative_visual_characteristics): mantenha coerência de posicionamento, estilo visual, personagem recorrente e padrões de título/thumbnail identificados. Quando houver identidade declarada e amostra pequena de vídeos, priorize a identidade declarada.
 Idioma dos materiais: ${channel.language}. Nunca invente dados, números ou promessas que não estejam no roteiro.
 Retorne exclusivamente JSON:
 {
@@ -471,6 +472,7 @@ Produza de 2 a 4 conceitos de thumbnail com prompts detalhados em inglês.`
       const storyboardSystem = `${buildSystemPrompt(getAgent('storyboard-director'), 'json')}
 
 Você está gerando o storyboard de um roteiro existente. A narração de cada cena já foi dividida pelo servidor e será mantida EXATAMENTE como enviada; você deve criar apenas o material visual correspondente a cada trecho.
+Respeite a inteligência editorial/visual central do canal em "channel" (channel_profile, identity_declared, identity_observed, identity_inferred, visual_style, narrative_visual_characteristics, narrative_types, editorial_identity): mantenha personagens recorrentes, estilo visual, formato narrativo e universidade editorial identificados; quando houver identidade declarada e amostra pequena, priorize a identidade declarada.
 Crie um guia visual consistente ("style_bible": estilo, paleta, personagens recorrentes, ambientação) e use os mesmos descritores em todas as cenas para manter coerência.
 Para cada item de "scenes" (mesmo índice de "index" recebido), produza:
 - visual_description: descrição objetiva do que aparece na tela, diretamente relacionada ao trecho narrado;

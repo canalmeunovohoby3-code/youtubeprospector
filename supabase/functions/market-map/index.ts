@@ -10,6 +10,12 @@ import {
   sanitizeErrorMessage,
 } from '../_shared/http.ts'
 import {
+  buildObservedIdentity,
+  normalizeEditorialProfile,
+  resolveChannelReference,
+  uniqueStrings as centralUniqueStrings,
+} from '../_shared/channelIntelligence.ts'
+import {
   MAP_CRITERIA,
   classifyChannelSegment,
   discoverCandidates,
@@ -84,23 +90,11 @@ Deno.serve(async (req) => {
       channel = found as Record<string, unknown>
     } else {
       const reference = channelReferenceRaw
-      const isChannelId = /^UC[\w-]{10,}$/.test(reference)
-      const handle = reference.startsWith('@')
-        ? reference
-        : /youtube\.com\/(@[\w.-]+)/i.exec(reference)?.[1] ??
-          (!/^https?:\/\//i.test(reference) && !/\s|\//.test(reference) ? `@${reference}` : null)
-      const url = reference.startsWith('@')
-        ? `https://www.youtube.com/${reference}`
-        : /^https?:\/\//i.test(reference)
-          ? reference
-          : handle
-            ? `https://www.youtube.com/${handle}`
-            : null
-      const youtubeId = await resolveYoutubeChannelId({
-        youtube_channel_id: isChannelId ? reference : null,
-        handle,
-        url,
-      })
+      // Resolução oficial validada (URL /channel, /@handle, /c, /user ou ID) via camada central.
+      const resolvedReference = await resolveChannelReference(reference)
+      const youtubeId = resolvedReference.youtube_channel_id
+      const handle = resolvedReference.handle
+      const url = resolvedReference.url
       const { data: existing, error: existingError } = await auth.client
         .from('channels')
         .select('*')
@@ -116,9 +110,9 @@ Deno.serve(async (req) => {
           .insert({
             user_id: auth.user.id,
             youtube_channel_id: youtubeId,
-            title: handle ?? reference,
+            title: resolvedReference.title ?? handle ?? reference,
             handle,
-            url: url ?? `https://www.youtube.com/channel/${youtubeId}`,
+            url,
             is_owned: false,
           })
           .select('*')
@@ -199,6 +193,15 @@ Deno.serve(async (req) => {
       .select('*')
       .single()
     if (insertError || !created) {
+      if (
+        insertError?.code === '23505' ||
+        String(insertError?.message ?? '').toLowerCase().includes('duplicate')
+      ) {
+        throw new HttpError(
+          'Já existe um mapa de mercado em andamento para este canal. Aguarde a conclusão antes de iniciar outro.',
+          409,
+        )
+      }
       throw new HttpError('Não foi possível registrar o mapa de mercado no histórico.', 500)
     }
     runId = created.id as string
@@ -300,10 +303,13 @@ Deno.serve(async (req) => {
     const formatReferences = analysis.channels.filter(
       (item) => item.channel_category === 'format_reference',
     )
-    const uniqueStrings = (values: unknown[]): string[] =>
-      Array.from(new Set(values.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)))
-    const channelProfile = sanitizeJsonSafe({
-      schema_version: 1,
+    const uniqueStrings = (values: unknown[]): string[] => centralUniqueStrings(values, 30, 240)
+    const observedIdentity = buildObservedIdentity({
+      videos: selectedChannel.videos,
+      cadence: segment.cadence,
+    })
+    const baseProfile = {
+      schema_version: 2,
       generated_at: new Date().toISOString(),
       channel: {
         db_channel_id: channelId,
@@ -320,21 +326,36 @@ Deno.serve(async (req) => {
         is_owned: channel.is_owned === true,
       },
       main_niche: segment.main_segment,
+      niche: segment.main_segment,
       subniches: segment.subsegments,
       recurring_themes: uniqueStrings([
         ...segment.recurring_themes,
         ...analysis.themes.map((item) => item.name),
       ]),
+      editorial_pillars: segment.editorial_pillars,
+      secondary_topics: segment.secondary_topics,
       content_formats: segment.content_formats,
       narrative_visual_characteristics: segment.narrative_visual_characteristics,
+      narrative_types: segment.narrative_types,
+      title_characteristics: segment.title_characteristics,
+      thumbnail_characteristics: segment.thumbnail_characteristics,
+      visual_style: segment.visual_style,
+      language_style: segment.language_style,
       editorial_identity: segment.editorial_identity,
       audience: segment.audience_characteristics,
       competing_channels_and_formats: segment.competing_channels_and_formats,
+      adjacent_channels_and_formats: segment.adjacent_channels_and_formats,
       potential_topics: uniqueStrings([
         ...segment.potential_topics,
         ...analysis.underexplored_topics.map((item) => item.topic),
         ...analysis.opportunities.map((item) => item.title),
       ]),
+      language: segment.language,
+      market_region: segment.market_region || null,
+      usual_duration_minutes: segment.cadence.most_common_duration_minutes,
+      posting_frequency: segment.cadence.uploads_per_month !== null
+        ? `${segment.cadence.uploads_per_month} uploads/mês (estimado pela amostra)`
+        : null,
       cadence: segment.cadence,
       confidence: segment.confidence,
       confidence_reason: segment.confidence_reason,
@@ -342,10 +363,37 @@ Deno.serve(async (req) => {
       evidence_items: segment.evidence_items,
       editorial_summary: segment.editorial_summary,
       search_queries: segment.search_queries,
+      direct_queries: segment.search_queries,
       format_reference_queries: segment.format_reference_queries,
+      adjacent_market_queries: segment.adjacent_market_queries,
+      identity_observed: observedIdentity,
+      identity_inferred: {
+        main_segment: segment.main_segment,
+        niche: segment.main_segment,
+        subniches: segment.subsegments,
+        editorial_concept: segment.editorial_identity,
+        proposal: segment.editorial_summary,
+        differential: null,
+        audience: segment.audience_characteristics,
+        language: segment.language,
+        market_region: segment.market_region || null,
+      },
       direct_competitor_ids: uniqueStrings(directCompetitors.map((item) => item.channel_id)),
       format_reference_ids: uniqueStrings(formatReferences.map((item) => item.channel_id)),
-    })
+      market_intelligence: {
+        potential_topics: uniqueStrings([
+          ...segment.potential_topics,
+          ...analysis.underexplored_topics.map((item) => item.topic),
+        ]),
+        formats_to_investigate: analysis.formats_with_potential.map((item) => item.format),
+        underexplored_subjects: analysis.underexplored_topics.map((item) => item.topic),
+        opportunities: analysis.opportunities.map((item) => item.title),
+        limitations: segment.limitations,
+      },
+    }
+    const channelProfile = sanitizeJsonSafe(
+      normalizeEditorialProfile(baseProfile, channel, settings ?? null, segment),
+    )
 
     const inputTokens =
       Number(classified.usage?.prompt_tokens ?? 0) + (selectionUsage?.prompt_tokens ?? 0)

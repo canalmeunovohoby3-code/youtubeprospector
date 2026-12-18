@@ -10,16 +10,22 @@ import {
   sanitizeErrorMessage,
 } from '../_shared/http.ts'
 import {
+  RADAR_VIDEO_FORMATS,
+  buildRadarQueryPlan,
+  type RadarVideoFormat,
+} from '../_shared/channelIntelligence.ts'
+import {
   OUTLIER_CRITERIA,
   RADAR_KINDS,
-  analyzeMarketWithDeepSeek,
   collectWebSources,
-  collectYouTubeData,
-  type RadarAnalysis,
   type RadarKind,
 } from '../_shared/marketRadar.ts'
 import { logOperation } from '../_shared/operationLog.ts'
-import { loadChannelContext } from '../_shared/studioHelpers.ts'
+import { runRadarEngine } from '../_shared/radarEngine.ts'
+import {
+  loadChannelContext,
+  loadOwnedChannelIdentifiers,
+} from '../_shared/studioHelpers.ts'
 
 function isRadarKind(value: string): value is RadarKind {
   return (RADAR_KINDS as readonly string[]).includes(value)
@@ -29,6 +35,11 @@ function fallbackProfileNiche(profile: Record<string, unknown> | null): string |
   return typeof profile?.main_niche === 'string' && profile.main_niche.trim()
     ? profile.main_niche.trim()
     : null
+}
+
+function planQueryForWeb(profile: Record<string, unknown> | null, fallback: string): string {
+  const plan = buildRadarQueryPlan(profile, null)
+  return plan.primary_query || plan.all_queries[0] || fallback
 }
 
 function sanitizeJsonSafe(value: unknown): unknown {
@@ -83,6 +94,25 @@ Deno.serve(async (req) => {
       typeof body.channel_id === 'string' && body.channel_id.trim()
         ? body.channel_id.trim()
         : null
+    const videoFormat: RadarVideoFormat =
+      typeof body.video_format === 'string' &&
+      (RADAR_VIDEO_FORMATS as readonly string[]).includes(body.video_format)
+        ? (body.video_format as RadarVideoFormat)
+        : 'long'
+    const periodDaysRaw =
+      typeof body.period_days === 'number'
+        ? body.period_days
+        : typeof body.period_days === 'string' && body.period_days.trim()
+          ? Number(body.period_days)
+          : null
+    const periodDays =
+      periodDaysRaw !== null && Number.isFinite(periodDaysRaw) && periodDaysRaw > 0
+        ? Math.round(periodDaysRaw)
+        : null
+    const channelSize =
+      typeof body.channel_size === 'string' && body.channel_size.trim()
+        ? body.channel_size.trim()
+        : null
 
     if (!isRadarKind(kind)) {
       throw new HttpError(
@@ -98,26 +128,55 @@ Deno.serve(async (req) => {
       channelContext?.niche ||
       channelContext?.title ||
       ''
-    const query = queryInput || profileNiche
-    if (query.length < 2) {
+    const query = queryInput || profileNiche || 'Pesquisa de mercado'
+    if (!queryInput && !channelId) {
       throw new HttpError(
-        'Informe um nicho, subnicho ou palavra-chave com pelo menos 2 caracteres ou selecione um canal com perfil identificado.',
+        'Selecione um canal com perfil editorial ou informe um tema/consulta para pesquisar.',
         400,
       )
     }
     if (query.length > 120) {
       throw new HttpError('A consulta excede o limite de 120 caracteres.', 400)
     }
-    const profileQueries: string[] = []
-    const pushQuery = (value: unknown) => {
-      if (typeof value === 'string' && value.trim().length >= 2 && value.trim().length <= 120) {
-        profileQueries.push(value.trim())
-      }
+    const queryPlan = buildRadarQueryPlan(profile, queryInput)
+    if (queryPlan.all_queries.length === 0) {
+      throw new HttpError(
+        'Não há consultas suficientes. Gere o Mapa de Mercado do canal ou informe uma consulta.',
+        400,
+      )
     }
-    pushQuery(profileNiche)
-    for (const item of Array.isArray(profile?.subniches) ? profile.subniches : []) pushQuery(item)
-    for (const item of Array.isArray(profile?.recurring_themes) ? profile.recurring_themes : []) {
-      pushQuery(item)
+
+    const ownedChannels = await loadOwnedChannelIdentifiers(auth.client, auth.user.id)
+    const ownYoutubeChannelIds = new Set<string>()
+    for (const owned of ownedChannels) {
+      if (owned.youtube_channel_id) ownYoutubeChannelIds.add(owned.youtube_channel_id)
+    }
+    if (
+      channelContext?.is_owned === true &&
+      typeof channelContext.youtube_channel_id === 'string' &&
+      channelContext.youtube_channel_id
+    ) {
+      ownYoutubeChannelIds.add(channelContext.youtube_channel_id)
+    }
+
+    // Proteção contra execuções duplicadas simultâneas para o mesmo canal/tipo.
+    const runningCutoff = new Date(Date.now() - 2 * 60 * 1000).toISOString()
+    let runningQuery = auth.client
+      .from('research_runs')
+      .select('id')
+      .eq('status', 'running')
+      .eq('kind', kind)
+      .gte('started_at', runningCutoff)
+      .limit(1)
+    runningQuery = channelId
+      ? runningQuery.eq('channel_id', channelId)
+      : runningQuery.is('channel_id', null)
+    const { data: runningDuplicates } = await runningQuery
+    if (Array.isArray(runningDuplicates) && runningDuplicates.length > 0) {
+      throw new HttpError(
+        'Já existe uma pesquisa em andamento para este canal/tipo. Aguarde a conclusão antes de iniciar outra.',
+        409,
+      )
     }
 
     const { data: created, error: insertError } = await auth.client
@@ -132,6 +191,11 @@ Deno.serve(async (req) => {
           criteria: OUTLIER_CRITERIA,
           channel_id: channelId,
           auto_profile: Boolean(profile),
+          video_format: videoFormat,
+          period_days: periodDays,
+          channel_size: channelSize,
+          queries_planned: queryPlan.all_queries,
+          profile_generated_at: channelContext?.profile_generated_at ?? null,
         },
         status: 'running',
         started_at: new Date().toISOString(),
@@ -139,94 +203,61 @@ Deno.serve(async (req) => {
       .select('*')
       .single()
     if (insertError || !created) {
+      if (
+        insertError?.code === '23505' ||
+        String(insertError?.message ?? '').toLowerCase().includes('duplicate')
+      ) {
+        throw new HttpError(
+          'Já existe uma pesquisa em andamento para este canal/tipo. Aguarde a conclusão antes de iniciar outra.',
+          409,
+        )
+      }
       throw new HttpError('Não foi possível registrar a pesquisa no histórico.', 500)
     }
     runId = created.id as string
 
-    // 1. Coleta real na YouTube Data API v3
-    const youtube = await collectYouTubeData(query, kind, {
-      profileQueries: profileQueries.filter((item) => item.toLowerCase() !== query.toLowerCase()),
-    })
-
-    // 2. Coleta complementar no Firecrawl (não fatal se falhar)
-    const web = await collectWebSources(query)
-    const warnings = [...youtube.warnings]
-    if (web.warning) warnings.push(web.warning)
-    if (profile && profile.confidence === 'baixa') {
-      warnings.push(
-        'O perfil de mercado usado nesta pesquisa tem baixa confiança; trate nicho e subnichos como hipótese até atualizar o Mapa de Mercado com mais dados.',
-      )
-    }
-
-    // 3. Interpretação pelo DeepSeek apenas sobre dados reais coletados
-    const hasData = youtube.videos.length > 0 || web.sources.length > 0
-    let analysis: RadarAnalysis
-    let videos = youtube.videos
-    let model: string | null = null
-    let usage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | null =
-      null
-
-    if (hasData) {
-      const ai = await analyzeMarketWithDeepSeek({
-        query,
-        kind,
-        criteria: youtube.criteria,
-        videos: youtube.videos,
-        webSources: web.sources,
-        warnings,
-        channelProfile: profile,
+    // 1. Nova descoberta inteligente: canais primeiro, relevância editorial separada do desempenho.
+    const webQuery = queryInput || planQueryForWeb(profile, query)
+    const [youtube, web] = await Promise.all([
+      runRadarEngine({
+        client: auth.client,
+        channelId,
         channelContext: channelContext
           ? {
               title: channelContext.title,
               niche: channelContext.niche,
+              description: channelContext.description,
               audience: channelContext.audience,
               tone: channelContext.tone,
               pillars: channelContext.pillars,
               notes: channelContext.notes,
+              is_owned: channelContext.is_owned,
+              youtube_channel_id: channelContext.youtube_channel_id,
             }
           : null,
-      })
-      analysis = ai.analysis
-      model = ai.model
-      usage = ai.usage
-      const fallbackNiche =
-        (typeof profile?.main_niche === 'string' && profile.main_niche) ||
-        channelContext?.niche ||
-        query
-      videos = youtube.videos.map((video) => {
-        const insight = ai.videoInsights.get(video.video_id)
-        if (!insight) {
-          return {
-            ...video,
-            niche: video.niche || fallbackNiche,
-          }
-        }
-        return {
-          ...video,
-          niche: insight.niche || video.niche || fallbackNiche,
-          subniche: insight.subniche || video.subniche,
-          opportunity_indicator: insight.opportunity_indicator || video.opportunity_indicator,
-          attention_reason: insight.attention_reason || video.attention_reason,
-          strengths: insight.strengths.length > 0 ? insight.strengths : video.strengths,
-        }
-      })
-    } else {
-      analysis = {
-        summary:
-          'Nenhum vídeo ou fonte web foi encontrado para esta consulta nas integrações consultadas. Não há dados reais suficientes para identificar oportunidades.',
-        themes: [],
-        keywords: [],
-        opportunities: [],
-        risks: ['Consulta sem resultados nas fontes disponíveis.'],
-        next_data_to_collect: [
-          'Tentar uma consulta mais ampla ou um termo relacionado.',
-          'Verificar cota e configuração das integrações YouTube Data API e Firecrawl.',
-        ],
-      }
-    }
-
-    const outliers = videos.filter((video) => video.outlier)
-    const noResults = !hasData
+        profile,
+        overrideQuery: queryInput,
+        kind,
+        ownYoutubeChannelIds: Array.from(ownYoutubeChannelIds),
+        videoFormat,
+        periodDays,
+        channelSize,
+      }),
+      collectWebSources(webQuery),
+    ])
+    const warnings = [...youtube.warnings]
+    if (web.warning) warnings.push(web.warning)
+    const videos = youtube.videos
+    const channels = youtube.channels
+    const analysis = youtube.analysis
+    const model = youtube.model
+    const usage = youtube.usage
+    const hasRelevantData = videos.length > 0 || channels.length > 0
+    const noResults = !hasRelevantData
+    const outliers = youtube.outliers
+    const directCompetitors = channels.filter((channel) => channel.classification === 'direct_competitor')
+    const formatReferences = channels.filter((channel) => channel.classification === 'format_reference')
+    const adjacentChannels = channels.filter((channel) => channel.classification === 'adjacent')
     const resultPayload = {
       query,
       kind,
@@ -235,20 +266,34 @@ Deno.serve(async (req) => {
       queries_used: youtube.queries_used,
       channel_id: channelId,
       channel_profile_used: Boolean(profile),
+      channels,
       videos,
       outliers,
       web_sources: web.sources,
       analysis,
       warnings,
       no_results: noResults,
+      exclusions: youtube.exclusions,
+      cache: youtube.cache,
+      profile_generated_at: youtube.profile_generated_at,
+      filters_applied: youtube.filters_applied,
       sources_summary: {
         youtube_videos: videos.length,
+        youtube_channels: channels.length,
+        direct_competitors: directCompetitors.length,
+        format_references: formatReferences.length,
+        adjacent_channels: adjacentChannels.length,
         firecrawl_sources: web.sources.length,
-        deepseek_used: hasData,
+        deepseek_used: hasRelevantData,
         deepseek_model: model,
         queries_attempted: youtube.queries_used.length,
         auto_profile: Boolean(profile),
         profile_niche: fallbackProfileNiche(profile),
+        profile_confidence: typeof profile?.confidence === 'string' ? profile.confidence : null,
+        video_format: videoFormat,
+        period_days: periodDays,
+        channel_size: channelSize,
+        cache_used: youtube.cache.used,
       },
     }
 
@@ -294,10 +339,15 @@ Deno.serve(async (req) => {
       detail: {
         kind,
         videos: videos.length,
+        channels: channels.length,
+        direct_competitors: directCompetitors.length,
+        format_references: formatReferences.length,
         outliers: outliers.length,
         web_sources: web.sources.length,
-        deepseek_used: hasData,
+        deepseek_used: hasRelevantData,
         auto_profile: Boolean(profile),
+        cache_used: youtube.cache.used,
+        exclusions: youtube.exclusions,
       },
     })
 

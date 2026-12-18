@@ -271,16 +271,16 @@ export function ChannelFormModal({ channel, onClose, onSaved }: ChannelFormModal
               />
             </Field>
             <Field
-              label="Observações estratégicas"
+              label="Identidade editorial declarada / observações"
               htmlFor={`${formId}-notes`}
-              hint="opcional"
+              hint="opcional · usado pela inteligência central para respeitar a proposta do canal"
               className="sm:col-span-2"
             >
               <Textarea
                 id={`${formId}-notes`}
                 value={notes}
                 onChange={(event) => setNotes(event.target.value)}
-                placeholder="Contexto adicional que os agentes devem considerar."
+                placeholder="Ex.: proposta/conceito do canal, universo editorial, personagem, estilo visual, temas que pretende explorar e limites do que não combina com o canal."
                 className="min-h-20"
               />
             </Field>

@@ -119,12 +119,23 @@ export type MarketMapResult = {
     main_segment: string
     subsegments: string[]
     recurring_themes: string[]
+    editorial_pillars: string[]
+    secondary_topics: string[]
     content_formats: string[]
     narrative_visual_characteristics: string[]
+    narrative_types: string[]
+    title_characteristics: string[]
+    thumbnail_characteristics: string[]
+    visual_style: string[]
+    language_style: string
     editorial_identity: string
     audience_characteristics: string[]
     competing_channels_and_formats: string[]
+    adjacent_channels_and_formats: string[]
     potential_topics: string[]
+    language: string
+    market_region: string
+    adjacent_market_queries: string[]
     editorial_summary: string
     confidence: 'alta' | 'media' | 'baixa'
     confidence_reason: string
@@ -333,12 +344,23 @@ export function parseMarketMapResult(value: Json | null): MarketMapResult | null
       main_segment: str(segmentRaw.main_segment),
       subsegments: strList(segmentRaw.subsegments),
       recurring_themes: strList(segmentRaw.recurring_themes),
+      editorial_pillars: strList(segmentRaw.editorial_pillars),
+      secondary_topics: strList(segmentRaw.secondary_topics),
       content_formats: strList(segmentRaw.content_formats),
       narrative_visual_characteristics: strList(segmentRaw.narrative_visual_characteristics),
+      narrative_types: strList(segmentRaw.narrative_types),
+      title_characteristics: strList(segmentRaw.title_characteristics),
+      thumbnail_characteristics: strList(segmentRaw.thumbnail_characteristics),
+      visual_style: strList(segmentRaw.visual_style),
+      language_style: str(segmentRaw.language_style),
       editorial_identity: str(segmentRaw.editorial_identity),
       audience_characteristics: strList(segmentRaw.audience_characteristics),
       competing_channels_and_formats: strList(segmentRaw.competing_channels_and_formats),
+      adjacent_channels_and_formats: strList(segmentRaw.adjacent_channels_and_formats),
       potential_topics: strList(segmentRaw.potential_topics),
+      language: str(segmentRaw.language, 'pt-BR'),
+      market_region: str(segmentRaw.market_region),
+      adjacent_market_queries: strList(segmentRaw.adjacent_market_queries),
       editorial_summary: str(segmentRaw.editorial_summary),
       confidence,
       confidence_reason: str(segmentRaw.confidence_reason),

@@ -2,12 +2,29 @@ import { buildSystemPrompt, getAgent } from './agents.ts'
 import { deepseekChat } from './deepseek.ts'
 import { HttpError } from './http.ts'
 import {
+  buildDeclaredIdentity,
+  cleanText as cleanIntelligenceText,
+  detectHandle,
+  detectYoutubeChannelId,
+  resolveChannelReference,
+  resolveYoutubeChannelId,
+  stringList as intelligenceStringList,
+  uniqueStrings as intelligenceUniqueStrings,
+} from './channelIntelligence.ts'
+import {
   cleanStringList,
   cleanText,
   isObject,
   parseModelJsonObject,
 } from './studioHelpers.ts'
 import { youtubeApi } from './youtube.ts'
+
+export {
+  detectHandle,
+  detectYoutubeChannelId,
+  resolveChannelReference,
+  resolveYoutubeChannelId,
+}
 
 export const MAP_CRITERIA = {
   min_views: 5000,
@@ -58,6 +75,7 @@ type YouTubeSearchResponse = {
 }
 
 type YouTubePlaylistItemsResponse = {
+  nextPageToken?: string
   items?: Array<{
     contentDetails?: { videoId?: string }
     snippet?: { resourceId?: { videoId?: string } }
@@ -73,6 +91,7 @@ type YouTubeVideoResponse = {
       channelId?: string
       channelTitle?: string
       publishedAt?: string
+      categoryId?: string
       tags?: string[]
       thumbnails?: { high?: { url?: string }; medium?: { url?: string }; default?: { url?: string } }
     }
@@ -128,41 +147,6 @@ export function sanitizeJsonSafe(value: unknown): unknown {
   return value
 }
 
-export function detectYoutubeChannelId(channel: AnyRecord): string | null {
-  if (typeof channel.youtube_channel_id === 'string' && channel.youtube_channel_id.trim()) {
-    return channel.youtube_channel_id.trim()
-  }
-  const url = typeof channel.url === 'string' ? channel.url : ''
-  const match = url.match(/youtube\.com\/channel\/(UC[\w-]+)/i)
-  return match ? match[1] : null
-}
-
-export function detectHandle(channel: AnyRecord): string | null {
-  if (typeof channel.handle === 'string' && channel.handle.trim()) return channel.handle.trim()
-  const url = typeof channel.url === 'string' ? channel.url : ''
-  const match = url.match(/youtube\.com\/(@[\w.-]+)/i)
-  return match ? match[1] : null
-}
-
-export async function resolveYoutubeChannelId(channel: AnyRecord): Promise<string> {
-  const existing = detectYoutubeChannelId(channel)
-  if (existing) return existing
-  const handle = detectHandle(channel)
-  if (!handle) {
-    throw new HttpError(
-      'Canal sem ID do YouTube ou @handle cadastrado. Edite o canal em Meus Canais e informe o ID ou handle (ou use Atualizar dados).',
-      400,
-    )
-  }
-  const response = await youtubeApi<YouTubeChannelResponse>('channels', {
-    part: 'id',
-    forHandle: handle.startsWith('@') ? handle : `@${handle}`,
-  })
-  const id = response.items?.[0]?.id
-  if (!id) throw new HttpError('Canal não encontrado na YouTube Data API para o handle informado.', 404)
-  return id
-}
-
 function mapVideoItem(item: NonNullable<NonNullable<YouTubeVideoResponse['items']>[number]>): AnyRecord {
   const snippet = item.snippet ?? {}
   return {
@@ -184,6 +168,7 @@ function mapVideoItem(item: NonNullable<NonNullable<YouTubeVideoResponse['items'
     description:
       typeof snippet.description === 'string' ? snippet.description.trim().slice(0, 600) : null,
     tags: Array.isArray(snippet.tags) ? snippet.tags.slice(0, 15) : [],
+    category_id: typeof snippet.categoryId === 'string' ? snippet.categoryId : null,
     source: 'youtube_data_api_v3',
   }
 }
@@ -294,23 +279,32 @@ export async function fetchSelectedChannel(
 
   if (uploadsPlaylistId) {
     try {
-      const playlist = await youtubeApi<YouTubePlaylistItemsResponse>('playlistItems', {
-        part: 'snippet,contentDetails',
-        playlistId: uploadsPlaylistId,
-        maxResults: '25',
-      })
+      // Paginação controlada (até 50 uploads recentes) para uma amostra mais representativa.
       const ids: string[] = []
-      for (const entry of playlist.items ?? []) {
-        const id = entry.contentDetails?.videoId ?? entry.snippet?.resourceId?.videoId ?? null
-        if (id && !ids.includes(id)) ids.push(id)
+      let pageToken: string | undefined
+      for (let page = 0; page < 2; page += 1) {
+        const playlist = await youtubeApi<YouTubePlaylistItemsResponse>('playlistItems', {
+          part: 'snippet,contentDetails',
+          playlistId: uploadsPlaylistId,
+          maxResults: '25',
+          ...(pageToken ? { pageToken } : {}),
+        })
+        for (const entry of playlist.items ?? []) {
+          const id = entry.contentDetails?.videoId ?? entry.snippet?.resourceId?.videoId ?? null
+          if (id && !ids.includes(id)) ids.push(id)
+        }
+        pageToken = playlist.nextPageToken
+        if (!pageToken || ids.length >= 50) break
       }
-      if (ids.length > 0) {
+      for (let start = 0; start < ids.length; start += 50) {
+        const chunk = ids.slice(start, start + 50)
+        if (chunk.length === 0) continue
         const videosResponse = await youtubeApi<YouTubeVideoResponse>('videos', {
           part: 'snippet,statistics,contentDetails',
-          id: ids.join(','),
-          maxResults: String(ids.length),
+          id: chunk.join(','),
+          maxResults: String(chunk.length),
         })
-        videos = (videosResponse.items ?? []).map(mapVideoItem)
+        videos.push(...(videosResponse.items ?? []).map(mapVideoItem))
       }
     } catch (error) {
       warnings.push(
@@ -371,12 +365,22 @@ export type SegmentClassification = {
   main_segment: string
   subsegments: string[]
   recurring_themes: string[]
+  editorial_pillars: string[]
+  secondary_topics: string[]
   content_formats: string[]
   narrative_visual_characteristics: string[]
+  narrative_types: string[]
+  title_characteristics: string[]
+  thumbnail_characteristics: string[]
+  visual_style: string[]
+  language_style: string
   editorial_identity: string
   audience_characteristics: string[]
   competing_channels_and_formats: string[]
+  adjacent_channels_and_formats: string[]
   potential_topics: string[]
+  language: string
+  market_region: string
   editorial_summary: string
   confidence: 'alta' | 'media' | 'baixa'
   confidence_reason: string
@@ -385,7 +389,49 @@ export type SegmentClassification = {
   evidence_items: SegmentEvidenceItem[]
   search_queries: string[]
   format_reference_queries: string[]
+  adjacent_market_queries: string[]
   cadence: ChannelCadenceStats
+}
+
+function selectRepresentativeVideos(videos: AnyRecord[], limit = 30): AnyRecord[] {
+  const usable = videos.filter(
+    (video) => typeof video.video_id === 'string' && typeof video.title === 'string',
+  )
+  if (usable.length <= limit) return usable
+  const selected: AnyRecord[] = []
+  const seen = new Set<string>()
+  const add = (video: AnyRecord) => {
+    const id = video.video_id as string
+    if (seen.has(id) || selected.length >= limit) return
+    seen.add(id)
+    selected.push(video)
+  }
+  const withDates = [...usable].sort((a, b) => {
+    const aTime = typeof a.published_at === 'string' ? new Date(a.published_at).getTime() : 0
+    const bTime = typeof b.published_at === 'string' ? new Date(b.published_at).getTime() : 0
+    return bTime - aTime
+  })
+  const withViews = [...usable].sort(
+    (a, b) => ((b.view_count as number | null) ?? -1) - ((a.view_count as number | null) ?? -1),
+  )
+  // Recentes + melhores desempenhos + diversidade de categorias/formatos
+  for (const video of withDates.slice(0, 15)) add(video)
+  for (const video of withViews.slice(0, 10)) add(video)
+  const categoryCounts = new Map<string, number>()
+  for (const video of selected) {
+    const key = String(video.category_id ?? 'unknown')
+    categoryCounts.set(key, (categoryCounts.get(key) ?? 0) + 1)
+  }
+  for (const video of usable) {
+    const key = String(video.category_id ?? 'unknown')
+    if ((categoryCounts.get(key) ?? 0) < 4) {
+      add(video)
+      categoryCounts.set(key, (categoryCounts.get(key) ?? 0) + 1)
+    }
+    if (selected.length >= limit) break
+  }
+  for (const video of usable) add(video)
+  return selected
 }
 
 function round1(value: number): number {
@@ -466,39 +512,56 @@ export async function classifyChannelSegment(input: {
   const cadence = computeChannelCadence(input.videos, input.channel.published_at)
   const systemPrompt = `${buildSystemPrompt(getAgent('market-researcher'), 'json')}
 
-Você está identificando automaticamente o perfil editorial e de mercado de um canal do YouTube no Radar de Mercado.
-Analise em conjunto: nome/descrição do canal, nicho/subnicho e configurações cadastradas, e principalmente os títulos, descrições, tags, datas, durações e métricas reais dos vídeos publicados.
+Você está identificando automaticamente o perfil editorial e de mercado de QUALQUER canal do YouTube no Radar de Mercado.
+Analise em conjunto: identidade declarada pelo criador nas configurações (notes, content_pillars, target_audience, tone, nicho cadastrado), descrição do canal e os títulos, descrições, tags, categorias, datas, durações e métricas reais dos vídeos publicados.
 Regras obrigatórias:
-- NÃO classifique apenas pelo nome ou por palavras isoladas; use evidências dos próprios vídeos analisados.
+- A identidade declarada e a descrição do canal têm PRIORIDADE para definir o posicionamento e o conceito editorial. Os vídeos publicados são evidência e exemplos do que já foi feito, não um limite para o futuro do canal.
+- Quando o canal tiver poucos vídeos (3 a 8), NÃO deixe a amostra limitar ou estreitar o posicionamento: combine identidade declarada + descrição + evidências observadas; reduza a confiança da inferência se necessário, mas respeite a proposta declarada.
+- Não presuma um segmento fixo (ex.: finanças pessoais) apenas porque alguns vídeos mencionam dinheiro; identifique o conceito editorial real (histórias, experiências, decisões, mudanças, profissões, negócios, desafios, situações cotidianas ou qualquer outro segmento).
+- A classificação é universal: história, geografia, ciência, tecnologia, viagens, documentários, finanças, negócios, educação, entretenimento, esportes, games, culinária, música, cultura, natureza ou segmentos novos que surgirem dos dados.
+- NÃO classifique apenas pelo nome ou por palavras isoladas; use evidências reais dos vídeos analisados.
 - Nunca invente métricas, canais, vídeos ou tendências. Baseie cada conclusão nos dados fornecidos.
 - Em "evidence", cada item deve citar uma afirmação objetiva observada e os IDs reais dos vídeos que a sustentam (use apenas IDs presentes em recent_videos).
 - Diferencie claramente o que é observado nos vídeos do que é hipótese. Quando a amostra for pequena, incompleta ou sem descrições suficientes, retorne confidence "baixa" ou "media" e explique o motivo em confidence_reason.
-- "format_reference_queries" são consultas para encontrar canais de OUTROS segmentos que usam formatos narrativos, experiências, desafios, simulações ou storytelling inspiradores (não apenas concorrentes diretos).
+- "format_reference_queries" são consultas para encontrar canais de OUTROS segmentos que usam formatos narrativos/estruturas inspiradoras (storytelling, experiências, desafios, simulações, POV etc.), não apenas concorrentes diretos.
+- "adjacent_market_queries" são consultas para mercados adjacentes (público ou temas vizinhos) que podem gerar referências úteis.
 Retorne exclusivamente JSON:
 {
-  "main_segment": "nicho/segmento principal em linguagem natural",
+  "main_segment": "segmento principal em linguagem natural",
   "subsegments": ["subsegmento"],
   "recurring_themes": ["tema recorrente observado nos vídeos"],
-  "content_formats": ["formato de conteúdo observado"],
-  "narrative_visual_characteristics": ["característica narrativa ou visual observável (ex.: storytelling em primeira pessoa, animação ilustrada, personagem recorrente)"],
-  "editorial_identity": "resumo objetivo da identidade editorial do canal em até 2 frases",
+  "editorial_pillars": ["pilar editorial: tema/experiência estruturante do canal"],
+  "secondary_topics": ["tema secundário relevante"],
+  "content_formats": ["formato de conteúdo observado (ex.: animação ilustrada, storytelling, entrevista, tutorial)"],
+  "narrative_visual_characteristics": ["característica narrativa ou visual observável"],
+  "narrative_types": ["tipo de narrativa (ex.: história em primeira pessoa, explicação, investigação)"],
+  "title_characteristics": ["padrão de título observado"],
+  "thumbnail_characteristics": ["padrão de thumbnail observável nos dados disponíveis"],
+  "visual_style": ["estilo visual observável"],
+  "language_style": "linguagem/tom predominante em até 1 frase",
+  "editorial_identity": "conceito/identidade editorial do canal em até 2 frases",
   "audience_characteristics": ["característica provável do público, baseada nos dados"],
   "competing_channels_and_formats": ["tipo de canal/formato que disputa a mesma audiência"],
+  "adjacent_channels_and_formats": ["canal/formato de mercado adjacente"],
   "potential_topics": ["assunto com maior potencial dentro desse mercado"],
+  "language": "idioma principal (ex.: pt-BR)",
+  "market_region": "região/mercado principal quando identificável ou null",
   "editorial_summary": "resumo editorial objetivo em até 3 frases",
   "confidence": "alta|media|baixa",
   "confidence_reason": "por que a confiança é essa, citando a quantidade/qualidade dos dados dos vídeos",
   "evidence": [{ "statement": "evidência observada em vídeo(s) real(is)", "video_ids": ["id"] }],
-  "search_queries": ["3 a 5 consultas curtas (português e inglês quando fizer sentido) para encontrar concorrentes diretos; evite usar o nome exato do próprio canal"],
-  "format_reference_queries": ["2 a 4 consultas curtas para encontrar referências de formato em outros segmentos (storytelling, experiências, desafios, simulações, POV etc.)"]
+  "search_queries": ["3 a 5 consultas curtas e diversificadas para concorrentes diretos, cobrindo pilares editoriais; evite usar o nome exato do próprio canal"],
+  "format_reference_queries": ["2 a 4 consultas curtas para referências de formato em outros segmentos"],
+  "adjacent_market_queries": ["1 a 3 consultas curtas para mercados adjacentes"]
 }`
 
-  const videoSummary = input.videos.slice(0, 25).map((video) => ({
+  const videoSummary = selectRepresentativeVideos(input.videos, 30).map((video) => ({
     id: video.video_id,
     title: video.title,
     views: video.view_count,
     published_at: video.published_at,
     duration_seconds: video.duration_seconds,
+    category_id: video.category_id ?? null,
     description: typeof video.description === 'string' ? video.description.slice(0, 600) : null,
     tags: Array.isArray(video.tags) ? video.tags.slice(0, 15) : [],
   }))
@@ -521,8 +584,18 @@ Retorne exclusivamente JSON:
               video_count: input.channel.video_count,
               view_count: input.channel.view_count,
             },
+            declared_identity: buildDeclaredIdentity(input.channelRow, input.settings),
             channel_settings: input.settings,
             registered_niche: input.channelRow.niche ?? null,
+            video_sample_stats: {
+              total_collected: input.videos.length,
+              sample_analyzed: videoSummary.length,
+              categories_observed: videoSummary.reduce<Record<string, number>>((acc, video) => {
+                const key = String(video.category_id ?? 'unknown')
+                acc[key] = (acc[key] ?? 0) + 1
+                return acc
+              }, {}),
+            },
             computed_cadence: cadence,
             recent_videos: videoSummary,
           },
@@ -640,16 +713,31 @@ Retorne exclusivamente JSON:
       formatReferenceQueries = ['storytelling narrativo YouTube', 'histórias em primeira pessoa POV']
     }
   }
+  const declaredForPrompt = buildDeclaredIdentity(input.channelRow, input.settings)
   const segment: SegmentClassification = {
     main_segment: mainSegment,
     subsegments: cleanStringList(parsed.subsegments, 10, 160),
     recurring_themes: cleanStringList(parsed.recurring_themes, 10, 160),
+    editorial_pillars: intelligenceUniqueStrings(
+      [
+        ...intelligenceStringList(parsed.editorial_pillars, 10, 180),
+        ...(Array.isArray(declaredForPrompt.pillars) ? declaredForPrompt.pillars : []),
+      ],
+      10,
+      180,
+    ),
+    secondary_topics: cleanStringList(parsed.secondary_topics, 10, 180),
     content_formats: contentFormats,
     narrative_visual_characteristics: cleanStringList(
       parsed.narrative_visual_characteristics,
       10,
       240,
     ),
+    narrative_types: cleanStringList(parsed.narrative_types, 10, 200),
+    title_characteristics: cleanStringList(parsed.title_characteristics, 8, 220),
+    thumbnail_characteristics: cleanStringList(parsed.thumbnail_characteristics, 8, 220),
+    visual_style: cleanStringList(parsed.visual_style, 8, 180),
+    language_style: cleanText(parsed.language_style, 500),
     editorial_identity: cleanText(parsed.editorial_identity, 800),
     audience_characteristics: cleanStringList(parsed.audience_characteristics, 10, 240),
     competing_channels_and_formats: cleanStringList(
@@ -657,7 +745,14 @@ Retorne exclusivamente JSON:
       10,
       240,
     ),
+    adjacent_channels_and_formats: cleanStringList(
+      parsed.adjacent_channels_and_formats,
+      10,
+      240,
+    ),
     potential_topics: cleanStringList(parsed.potential_topics, 10, 200),
+    language: cleanIntelligenceText(parsed.language, 24) || String(declaredForPrompt.language ?? 'pt-BR'),
+    market_region: cleanIntelligenceText(parsed.market_region, 160),
     editorial_summary: cleanText(parsed.editorial_summary, 1800),
     confidence,
     confidence_reason: confidenceReason,
@@ -668,6 +763,7 @@ Retorne exclusivamente JSON:
       ? searchQueries
       : [mainSegment, ...cleanStringList(parsed.subsegments, 3, 160)].slice(0, 3),
     format_reference_queries: formatReferenceQueries,
+    adjacent_market_queries: cleanStringList(parsed.adjacent_market_queries, 4, 120),
     cadence,
   }
   return { segment, model: result.model, usage: result.usage }
