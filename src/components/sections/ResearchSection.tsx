@@ -75,8 +75,10 @@ export function ResearchSection() {
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [mapChannelId, setMapChannelId] = useState('')
+  const [mapReference, setMapReference] = useState('')
   const [mapping, setMapping] = useState(false)
   const [mapError, setMapError] = useState<string | null>(null)
+  const [radarChannelId, setRadarChannelId] = useState('')
 
   const runs = data?.runs ?? EMPTY_RUNS
   const channels = data?.channels ?? []
@@ -110,20 +112,26 @@ export function ResearchSection() {
   const selectedRun = runs.find((run) => run.id === selectedId) ?? runs[0] ?? null
 
   const handleMapChannel = async () => {
-    if (!mapChannelId) {
-      setMapError('Selecione um canal cadastrado para gerar o mapa de mercado.')
+    const reference = mapReference.trim()
+    if (!mapChannelId && !reference) {
+      setMapError('Selecione um canal cadastrado ou informe um link/@handle/ID do YouTube.')
       return
     }
     setMapping(true)
     setMapError(null)
     try {
-      const { run } = await mapChannelMarket(mapChannelId)
+      const { run } = reference
+        ? await mapChannelMarket({ youtube_channel: reference })
+        : await mapChannelMarket(mapChannelId)
       setSelectedId(run.id)
       setFilter('all')
+      setMapReference('')
       toast({
         tone: 'success',
         title: 'Mapa de mercado gerado',
-        description: run.summary ? run.summary.slice(0, 160) : 'Canais semelhantes e oportunidades identificados.',
+        description: run.summary
+          ? run.summary.slice(0, 160)
+          : 'Perfil, concorrentes diretos, referências de formato e oportunidades identificados.',
       })
       reload()
     } catch (mapFailure) {
@@ -140,13 +148,19 @@ export function ResearchSection() {
     event.preventDefault()
     setSubmitError(null)
     const cleanQuery = query.trim()
-    if (cleanQuery.length < 2) {
-      setSubmitError('Informe um nicho, subnicho ou palavra-chave com pelo menos 2 caracteres.')
+    if (cleanQuery.length < 2 && !radarChannelId) {
+      setSubmitError(
+        'Informe um nicho, subnicho ou palavra-chave com pelo menos 2 caracteres ou selecione um canal para identificar o nicho automaticamente.',
+      )
       return
     }
     setRunning(true)
     try {
-      const { run } = await runMarketRadar({ query: cleanQuery, kind })
+      const { run } = await runMarketRadar({
+        query: cleanQuery || undefined,
+        kind,
+        channel_id: radarChannelId || null,
+      })
       setSelectedId(run.id)
       setFilter('all')
       toast({
@@ -195,8 +209,8 @@ export function ResearchSection() {
               para gerar o mapa do mercado dele.
             </p>
           ) : (
-            <div className="grid gap-3 lg:grid-cols-[1fr_auto] lg:items-end">
-              <Field label="Canal a analisar" htmlFor="radar-map-channel">
+            <div className="grid gap-3 lg:grid-cols-[1fr_1fr_auto] lg:items-end">
+              <Field label="Canal cadastrado" htmlFor="radar-map-channel">
                 <Select
                   id="radar-map-channel"
                   value={mapChannelId}
@@ -211,10 +225,24 @@ export function ResearchSection() {
                   ))}
                 </Select>
               </Field>
+              <Field
+                label="Ou link, @handle ou ID do YouTube"
+                htmlFor="radar-map-reference"
+                hint="qualquer canal; tem prioridade sobre a seleção"
+              >
+                <Input
+                  id="radar-map-reference"
+                  value={mapReference}
+                  onChange={(event) => setMapReference(event.target.value)}
+                  placeholder="https://youtube.com/@canal ou @canal"
+                  maxLength={300}
+                  disabled={previewMode || mapping}
+                />
+              </Field>
               <Button
                 onClick={() => void handleMapChannel()}
                 loading={mapping}
-                disabled={previewMode || mapping || running || !mapChannelId}
+                disabled={previewMode || mapping || running || (!mapChannelId && mapReference.trim().length === 0)}
                 title={previewMode ? 'Disponível com sessão autenticada' : undefined}
               >
                 {!mapping ? <Radar className="h-4 w-4" aria-hidden /> : null}
@@ -227,8 +255,9 @@ export function ResearchSection() {
             <div className="flex items-start gap-2.5 rounded-xl border border-brand-400/20 bg-brand-500/[0.06] px-3.5 py-3 text-xs leading-relaxed text-ink-soft">
               <Spinner className="mt-0.5 shrink-0" />
               <span>
-                Coletando dados reais do canal, classificando o segmento, buscando canais semelhantes
-                na YouTube Data API e analisando vídeos e oportunidades com DeepSeek. Aguarde…
+                Coletando dados reais do canal, identificando o perfil e o segmento com evidências
+                dos vídeos, buscando concorrentes diretos e referências de formato na YouTube Data
+                API e analisando vídeos e oportunidades com DeepSeek. Aguarde…
               </span>
             </div>
           ) : null}
@@ -258,14 +287,14 @@ export function ResearchSection() {
                 Nova pesquisa de mercado
               </h2>
               <p className="mt-1 text-[13px] leading-relaxed text-muted">
-                Consulta dados públicos reais na YouTube Data API v3, complementa com fontes web via
-                Firecrawl e interpreta tudo com o DeepSeek. Os resultados e as fontes ficam salvos no
-                histórico.
+                Busca vídeos com desempenho real acima do esperado em canais novos, pequenos, médios,
+                estabelecidos e em crescimento. Selecione um canal com perfil identificado para o
+                Radar descobrir o nicho automaticamente, sem digitar o tema.
               </p>
             </div>
           </div>
 
-          <div className="grid gap-3 lg:grid-cols-[200px_1fr_auto] lg:items-end">
+          <div className="grid gap-3 lg:grid-cols-[180px_1fr_220px_auto] lg:items-end">
             <Field label="Tipo de pesquisa" htmlFor="radar-kind">
               <Select
                 id="radar-kind"
@@ -283,7 +312,11 @@ export function ResearchSection() {
             <Field
               label="Nicho, subnicho ou palavra-chave"
               htmlFor="radar-query"
-              hint={`${query.trim().length}/120`}
+              hint={
+                radarChannelId
+                  ? `${query.trim().length}/120 · opcional com canal selecionado`
+                  : `${query.trim().length}/120`
+              }
             >
               <div className="relative">
                 <Search
@@ -294,12 +327,31 @@ export function ResearchSection() {
                   id="radar-query"
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Ex.: finanças pessoais para iniciantes"
+                  placeholder={
+                    radarChannelId
+                      ? 'Deixe vazio para usar o perfil do canal'
+                      : 'Ex.: finanças pessoais para iniciantes'
+                  }
                   maxLength={120}
                   className="pl-10"
                   disabled={previewMode || running}
                 />
               </div>
+            </Field>
+            <Field label="Canal (opcional)" htmlFor="radar-channel-profile" hint="identifica o nicho automaticamente">
+              <Select
+                id="radar-channel-profile"
+                value={radarChannelId}
+                onChange={(event) => setRadarChannelId(event.target.value)}
+                disabled={previewMode || running}
+              >
+                <option value="">Sem canal específico</option>
+                {channels.map((channel) => (
+                  <option key={channel.id} value={channel.id}>
+                    {channel.title} {channel.is_owned ? '(meu canal)' : ''}
+                  </option>
+                ))}
+              </Select>
             </Field>
             <Button
               type="submit"
@@ -311,6 +363,11 @@ export function ResearchSection() {
               Pesquisar
             </Button>
           </div>
+          <p className="text-[11px] leading-relaxed text-faint">
+            Se o canal selecionado ainda não tiver perfil de mercado identificado, o Radar usa o nicho
+            cadastrado/descrição. Para um perfil completo, gere primeiro o Mapa de mercado automático
+            do canal.
+          </p>
 
           {running ? (
             <div className="flex items-start gap-2.5 rounded-xl border border-brand-400/20 bg-brand-500/[0.06] px-3.5 py-3 text-xs leading-relaxed text-ink-soft">

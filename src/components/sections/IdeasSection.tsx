@@ -1,6 +1,7 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { Lightbulb, Pencil, Plus, RefreshCw, Sparkles, Star, Trash2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { ArrowUpRight, Lightbulb, Pencil, Plus, RefreshCw, Sparkles, Star, Trash2 } from 'lucide-react'
+import type { Json } from '@/types/database'
 import { IdeaFormModal } from '@/components/ideas/IdeaFormModal'
 import { Alert } from '@/components/ui/Alert'
 import { Badge } from '@/components/ui/Badge'
@@ -18,7 +19,7 @@ import { cn, formatDate, getErrorMessage } from '@/lib/utils'
 import { analyzeIdea, generateIdeas } from '@/services/integrations/ideaLab'
 import { listChannelsLite, type ChannelLite } from '@/services/supabase/channels'
 import { deleteIdea, listIdeas, updateIdea, updateIdeaStatus } from '@/services/supabase/ideas'
-import { createProject } from '@/services/supabase/projects'
+import { createProject, listProjects } from '@/services/supabase/projects'
 import type { ContentIdea, IdeaWithChannel } from '@/types/domain'
 import { parseIdeaAnalysis } from '@/types/ideas'
 
@@ -31,10 +32,14 @@ const statuses = Object.keys(ideaStatusMeta) as ContentIdea['status'][]
 
 type StatusFilter = 'all' | 'favorites' | ContentIdea['status']
 
+const numberFormat = new Intl.NumberFormat('pt-BR')
+
 export function IdeasSection() {
   const { previewMode } = useAuth()
   const navigate = useNavigate()
   const toast = useToast()
+  const [searchParams] = useSearchParams()
+  const focusIdeaId = searchParams.get('idea')
   const { data, loading, error, reload } = useQuery<IdeaQueryData>(
     async () => {
       if (previewMode) return { ideas: [], channels: [] }
@@ -60,6 +65,14 @@ export function IdeasSection() {
 
   const ideas = data?.ideas ?? []
   const channels = data?.channels ?? []
+
+  useEffect(() => {
+    if (!focusIdeaId || !data) return
+    const element = document.getElementById(`idea-card-${focusIdeaId}`)
+    if (element) {
+      element.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+  }, [focusIdeaId, data])
 
   const counts: Record<StatusFilter, number> = {
     all: ideas.length,
@@ -120,7 +133,70 @@ export function IdeasSection() {
   const handleConvert = async (idea: IdeaWithChannel) => {
     setConvertingId(idea.id)
     try {
-      await createProject({
+      const rawAnalysis =
+        idea.analysis && typeof idea.analysis === 'object' && !Array.isArray(idea.analysis)
+          ? (idea.analysis as Record<string, unknown>)
+          : {}
+      const alreadyConvertedId =
+        typeof rawAnalysis.converted_project_id === 'string'
+          ? rawAnalysis.converted_project_id
+          : null
+      const existingProjects = await listProjects()
+      const existingProject =
+        (alreadyConvertedId
+          ? existingProjects.find((project) => project.id === alreadyConvertedId)
+          : undefined) ??
+        existingProjects.find((project) => {
+          const projectStrategy = project.strategy
+          return (
+            projectStrategy !== null &&
+            typeof projectStrategy === 'object' &&
+            !Array.isArray(projectStrategy) &&
+            (projectStrategy as Record<string, unknown>).idea_id === idea.id
+          )
+        })
+      if (existingProject) {
+        if (
+          existingProject.id !== alreadyConvertedId ||
+          idea.status !== 'converted'
+        ) {
+          await updateIdea(idea.id, {
+            analysis: { ...rawAnalysis, converted_project_id: existingProject.id } as unknown as Json,
+          })
+          await updateIdeaStatus(idea.id, 'converted')
+        }
+        toast({
+          tone: 'info',
+          title: alreadyConvertedId ? 'Ideia já enviada ao Estúdio de Roteiros' : 'Projeto já existente reutilizado',
+          description: 'Abrindo o projeto existente para evitar duplicação.',
+        })
+        navigate(
+          `/criar?aba=roteiros&project=${encodeURIComponent(existingProject.id)}&idea=${encodeURIComponent(idea.id)}`,
+        )
+        return
+      }
+      const strategy = {
+        idea_id: idea.id,
+        idea_title: idea.title,
+        source: idea.source,
+        research_run_id: idea.research_run_id,
+        channel_id: idea.channel_id,
+        hook: idea.hook,
+        angle: idea.angle,
+        rationale: idea.rationale,
+        reference: rawAnalysis.reference ?? null,
+        reference_analysis: rawAnalysis.reference_analysis ?? null,
+        premise: rawAnalysis.premise ?? null,
+        development_summary: rawAnalysis.development_summary ?? null,
+        differentiation: rawAnalysis.differentiation ?? null,
+        curiosity_retention: rawAnalysis.curiosity_retention ?? null,
+        strengths: rawAnalysis.strengths ?? [],
+        production_challenges: rawAnalysis.production_challenges ?? [],
+        identity_used: rawAnalysis.identity_used ?? null,
+        analysis: rawAnalysis,
+        converted_at: new Date().toISOString(),
+      } as unknown as Json
+      const project = await createProject({
         title: idea.title,
         channel_id: idea.channel_id,
         format: 'long_form',
@@ -129,16 +205,23 @@ export function IdeasSection() {
         target_keyword: null,
         status: 'draft',
         planned_publish_at: null,
+        strategy,
+      })
+      await updateIdea(idea.id, {
+        analysis: {
+          ...rawAnalysis,
+          converted_project_id: project.id,
+        } as unknown as Json,
       })
       await updateIdeaStatus(idea.id, 'converted')
       toast({
         tone: 'success',
-        title: 'Projeto criado',
-        description: `${idea.title} foi enviada para o Estúdio de Roteiros.`,
+        title: 'Enviada para o Estúdio de Roteiros',
+        description: `${idea.title} virou projeto com a estratégia e a referência preservadas.`,
       })
-      navigate('/criar?aba=roteiros')
+      navigate(`/criar?aba=roteiros&project=${encodeURIComponent(project.id)}&idea=${encodeURIComponent(idea.id)}`)
     } catch (convertError) {
-      toast({ tone: 'error', title: 'Não foi possível criar o projeto', description: getErrorMessage(convertError) })
+      toast({ tone: 'error', title: 'Não foi possível enviar para Roteiros', description: getErrorMessage(convertError) })
     } finally {
       setConvertingId(null)
     }
@@ -291,7 +374,14 @@ export function IdeasSection() {
             const analysis = parseIdeaAnalysis(idea.analysis)
             const busy = updatingId === idea.id || analyzingId === idea.id || convertingId === idea.id
             return (
-              <Card key={idea.id} className="flex flex-col p-5">
+              <Card
+                key={idea.id}
+                id={`idea-card-${idea.id}`}
+                className={cn(
+                  'flex flex-col p-5',
+                  focusIdeaId === idea.id && 'ring-2 ring-brand-400/60 ring-offset-2 ring-offset-abyss-950',
+                )}
+              >
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>
                   <Badge tone={idea.source === 'manual' ? 'neutral' : 'brand'}>
@@ -331,6 +421,55 @@ export function IdeasSection() {
                   {idea.title}
                 </h3>
 
+                {analysis?.reference ? (
+                  <div className="mt-3.5 flex gap-3 rounded-xl border border-line bg-abyss-900/40 p-3">
+                    {analysis.reference.thumbnail_url ? (
+                      <a
+                        href={analysis.reference.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="shrink-0"
+                        aria-label={`Abrir vídeo de referência ${analysis.reference.title}`}
+                      >
+                        <img
+                          src={analysis.reference.thumbnail_url}
+                          alt=""
+                          loading="lazy"
+                          className="h-16 w-28 rounded-lg border border-line object-cover"
+                        />
+                      </a>
+                    ) : null}
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[10px] font-semibold tracking-[0.14em] text-brand-400 uppercase">
+                        Referência de mercado · ideia original, não copiada
+                      </p>
+                      <a
+                        href={analysis.reference.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-1 inline-flex items-start gap-1 text-[13px] leading-snug font-medium text-ink-soft transition hover:text-brand-200"
+                      >
+                        <span className="line-clamp-2">{analysis.reference.title}</span>
+                        <ArrowUpRight className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
+                      </a>
+                      <p className="mt-1 text-[11px] text-muted">
+                        {analysis.reference.channel_title}
+                        {analysis.reference.view_count !== null
+                          ? ` · ${numberFormat.format(analysis.reference.view_count)} visualizações`
+                          : ''}
+                        {analysis.reference.subscriber_count !== null
+                          ? ` · ${numberFormat.format(analysis.reference.subscriber_count)} inscritos`
+                          : ''}
+                      </p>
+                      {analysis.reference.attention_reason ? (
+                        <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-faint">
+                          Por que chamou atenção na referência: {analysis.reference.attention_reason}
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
+
                 {idea.hook ? (
                   <div className="mt-3.5 border-l-2 border-brand-400/60 pl-3.5">
                     <p className="text-[10px] font-semibold tracking-[0.14em] text-brand-400 uppercase">
@@ -360,88 +499,207 @@ export function IdeasSection() {
                 </dl>
 
                 {analysis ? (
-                  <div className="mt-4 space-y-3 rounded-xl border border-line bg-abyss-900/40 p-4">
+                  <div className="mt-4 space-y-3.5 rounded-xl border border-line bg-abyss-900/40 p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-[10px] font-semibold tracking-[0.14em] text-brand-400 uppercase">
-                        Análise da IA
+                        Ideia original gerada pela IA
                       </p>
                       {analysis.potential_score != null ? (
-                        <Badge tone="brand">Potencial {analysis.potential_score}/100 (estimativa)</Badge>
+                        <Badge tone="brand">Potencial {analysis.potential_score}/100</Badge>
                       ) : null}
                     </div>
-                    <div className="grid gap-2.5 text-[13px] leading-relaxed sm:grid-cols-2">
+                    <div className="grid gap-3 text-[13px] leading-relaxed sm:grid-cols-2">
+                      {analysis.premise ? (
+                        <div>
+                          <p className="text-[10px] tracking-wide text-faint uppercase">Premissa da história</p>
+                          <p className="mt-0.5 text-ink-soft">{analysis.premise}</p>
+                        </div>
+                      ) : null}
                       {analysis.differentiation ? (
                         <div>
-                          <p className="text-[10px] tracking-wide text-faint uppercase">Diferenciação</p>
-                          <p className="text-ink-soft">{analysis.differentiation}</p>
+                          <p className="text-[10px] tracking-wide text-faint uppercase">Diferencial da ideia</p>
+                          <p className="mt-0.5 text-ink-soft">{analysis.differentiation}</p>
                         </div>
                       ) : null}
-                      {analysis.audience ? (
-                        <div>
-                          <p className="text-[10px] tracking-wide text-faint uppercase">Público</p>
-                          <p className="text-ink-soft">{analysis.audience}</p>
-                        </div>
-                      ) : null}
-                      {analysis.interest ? (
+                      {analysis.development_summary ? (
                         <div className="sm:col-span-2">
-                          <p className="text-[10px] tracking-wide text-faint uppercase">Interesse</p>
-                          <p className="text-ink-soft">{analysis.interest}</p>
+                          <p className="text-[10px] tracking-wide text-faint uppercase">Resumo do desenvolvimento</p>
+                          <p className="mt-0.5 text-ink-soft">{analysis.development_summary}</p>
+                        </div>
+                      ) : null}
+                      {analysis.curiosity_retention ? (
+                        <div className="sm:col-span-2">
+                          <p className="text-[10px] tracking-wide text-faint uppercase">
+                            Potencial de curiosidade e retenção
+                          </p>
+                          <p className="mt-0.5 text-ink-soft">{analysis.curiosity_retention}</p>
                         </div>
                       ) : null}
                     </div>
-                    {analysis.suggested_titles.length > 0 ? (
-                      <div>
-                        <p className="text-[10px] tracking-wide text-faint uppercase">
-                          Títulos sugeridos
-                        </p>
-                        <ul className="mt-1 space-y-1">
-                          {analysis.suggested_titles.map((title, index) => (
-                            <li key={`${title}-${index}`} className="text-[13px] leading-relaxed text-ink-soft">
-                              • {title}
-                            </li>
-                          ))}
-                        </ul>
+
+                    {analysis.strengths.length > 0 || analysis.production_challenges.length > 0 ? (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        {analysis.strengths.length > 0 ? (
+                          <div>
+                            <p className="text-[10px] tracking-wide text-success uppercase">Pontos fortes</p>
+                            <ul className="mt-1 space-y-1">
+                              {analysis.strengths.map((item, index) => (
+                                <li key={`${item}-${index}`} className="text-[13px] leading-relaxed text-ink-soft">
+                                  • {item}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ) : null}
+                        {analysis.production_challenges.length > 0 ? (
+                          <div>
+                            <p className="text-[10px] tracking-wide text-warning uppercase">
+                              Possíveis dificuldades de produção
+                            </p>
+                            <ul className="mt-1 space-y-1">
+                              {analysis.production_challenges.map((item, index) => (
+                                <li key={`${item}-${index}`} className="text-[13px] leading-relaxed text-muted">
+                                  • {item}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ) : null}
                       </div>
                     ) : null}
-                    {analysis.approaches.length > 0 ? (
-                      <div>
-                        <p className="text-[10px] tracking-wide text-faint uppercase">Abordagens</p>
-                        <ul className="mt-1 space-y-1">
-                          {analysis.approaches.map((approach, index) => (
-                            <li key={`${approach}-${index}`} className="text-[13px] leading-relaxed text-muted">
-                              • {approach}
-                            </li>
-                          ))}
-                        </ul>
+
+                    {analysis.score_justification ? (
+                      <div className="rounded-xl border border-brand-400/20 bg-brand-500/[0.06] p-3">
+                        <p className="text-[10px] tracking-wide text-brand-300 uppercase">
+                          Justificativa da nota de potencial
+                        </p>
+                        <p className="mt-1 text-[13px] leading-relaxed text-ink-soft">
+                          {analysis.score_justification}
+                        </p>
                       </div>
                     ) : null}
-                    {analysis.evidence.length > 0 ? (
-                      <div>
-                        <p className="text-[10px] tracking-wide text-faint uppercase">
-                          Evidências usadas
-                        </p>
-                        <ul className="mt-1 space-y-1">
-                          {analysis.evidence.map((item, index) => (
-                            <li key={`${item}-${index}`} className="text-xs leading-relaxed text-muted">
-                              • {item}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
+
+                    {analysis.reference_analysis ? (
+                      <details className="rounded-xl border border-line bg-abyss-900/30">
+                        <summary className="cursor-pointer list-none px-3 py-2 text-[11px] font-medium text-ink-soft">
+                          Análise da referência de mercado (usada apenas como inspiração)
+                        </summary>
+                        <div className="grid gap-2 border-t border-line/70 p-3 text-xs leading-relaxed sm:grid-cols-2">
+                          {analysis.reference_analysis.premise ? (
+                            <div>
+                              <p className="text-[10px] tracking-wide text-faint uppercase">Premissa central da referência</p>
+                              <p className="text-muted">{analysis.reference_analysis.premise}</p>
+                            </div>
+                          ) : null}
+                          {analysis.reference_analysis.concept ? (
+                            <div>
+                              <p className="text-[10px] tracking-wide text-faint uppercase">Conceito</p>
+                              <p className="text-muted">{analysis.reference_analysis.concept}</p>
+                            </div>
+                          ) : null}
+                          {analysis.reference_analysis.need_emotion ? (
+                            <div>
+                              <p className="text-[10px] tracking-wide text-faint uppercase">Necessidade / emoção</p>
+                              <p className="text-muted">{analysis.reference_analysis.need_emotion}</p>
+                            </div>
+                          ) : null}
+                          {analysis.reference_analysis.differential ? (
+                            <div>
+                              <p className="text-[10px] tracking-wide text-faint uppercase">Diferencial do assunto</p>
+                              <p className="text-muted">{analysis.reference_analysis.differential}</p>
+                            </div>
+                          ) : null}
+                          {analysis.reference_analysis.performance_hypothesis ? (
+                            <div>
+                              <p className="text-[10px] tracking-wide text-faint uppercase">Por que performou</p>
+                              <p className="text-muted">{analysis.reference_analysis.performance_hypothesis}</p>
+                            </div>
+                          ) : null}
+                          {analysis.reference_analysis.market_opportunity ? (
+                            <div>
+                              <p className="text-[10px] tracking-wide text-faint uppercase">Oportunidade de mercado</p>
+                              <p className="text-muted">{analysis.reference_analysis.market_opportunity}</p>
+                            </div>
+                          ) : null}
+                        </div>
+                      </details>
                     ) : null}
-                    {analysis.risks.length > 0 ? (
-                      <div>
-                        <p className="text-[10px] tracking-wide text-faint uppercase">
-                          Riscos / lacunas
-                        </p>
-                        <ul className="mt-1 space-y-1">
-                          {analysis.risks.map((risk, index) => (
-                            <li key={`${risk}-${index}`} className="text-xs leading-relaxed text-muted">
-                              • {risk}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
+
+                    {analysis.audience ||
+                    analysis.interest ||
+                    analysis.suggested_titles.length > 0 ||
+                    analysis.approaches.length > 0 ||
+                    analysis.evidence.length > 0 ||
+                    analysis.risks.length > 0 ? (
+                      <details className="rounded-xl border border-line bg-abyss-900/30">
+                        <summary className="cursor-pointer list-none px-3 py-2 text-[11px] font-medium text-ink-soft">
+                          Mais detalhes (público, interesse, títulos, abordagens, evidências e riscos)
+                        </summary>
+                        <div className="space-y-3 border-t border-line/70 p-3">
+                          <div className="grid gap-2.5 text-[13px] leading-relaxed sm:grid-cols-2">
+                            {analysis.audience ? (
+                              <div>
+                                <p className="text-[10px] tracking-wide text-faint uppercase">Público</p>
+                                <p className="text-ink-soft">{analysis.audience}</p>
+                              </div>
+                            ) : null}
+                            {analysis.interest ? (
+                              <div>
+                                <p className="text-[10px] tracking-wide text-faint uppercase">Interesse</p>
+                                <p className="text-ink-soft">{analysis.interest}</p>
+                              </div>
+                            ) : null}
+                          </div>
+                          {analysis.suggested_titles.length > 0 ? (
+                            <div>
+                              <p className="text-[10px] tracking-wide text-faint uppercase">Títulos sugeridos</p>
+                              <ul className="mt-1 space-y-1">
+                                {analysis.suggested_titles.map((title, index) => (
+                                  <li key={`${title}-${index}`} className="text-[13px] leading-relaxed text-ink-soft">
+                                    • {title}
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          ) : null}
+                          {analysis.approaches.length > 0 ? (
+                            <div>
+                              <p className="text-[10px] tracking-wide text-faint uppercase">Abordagens</p>
+                              <ul className="mt-1 space-y-1">
+                                {analysis.approaches.map((approach, index) => (
+                                  <li key={`${approach}-${index}`} className="text-[13px] leading-relaxed text-muted">
+                                    • {approach}
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          ) : null}
+                          {analysis.evidence.length > 0 ? (
+                            <div>
+                              <p className="text-[10px] tracking-wide text-faint uppercase">Evidências usadas</p>
+                              <ul className="mt-1 space-y-1">
+                                {analysis.evidence.map((item, index) => (
+                                  <li key={`${item}-${index}`} className="text-xs leading-relaxed text-muted">
+                                    • {item}
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          ) : null}
+                          {analysis.risks.length > 0 ? (
+                            <div>
+                              <p className="text-[10px] tracking-wide text-faint uppercase">Riscos / lacunas</p>
+                              <ul className="mt-1 space-y-1">
+                                {analysis.risks.map((risk, index) => (
+                                  <li key={`${risk}-${index}`} className="text-xs leading-relaxed text-muted">
+                                    • {risk}
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          ) : null}
+                        </div>
+                      </details>
                     ) : null}
                   </div>
                 ) : null}
@@ -474,7 +732,8 @@ export function IdeasSection() {
                         loading={convertingId === idea.id}
                         disabled={previewMode || busy}
                       >
-                        Criar projeto
+                        <Sparkles className="h-3.5 w-3.5" aria-hidden />
+                        Enviar para Estúdio de Roteiros
                       </Button>
                     ) : null}
                     <Button
@@ -510,7 +769,7 @@ export function IdeasSection() {
                     </div>
                     {idea.status === 'approved' ? (
                       <span className="text-[11px] text-faint">
-                        Aprovada: pronta para virar projeto
+                        Aprovada: pronta para enviar ao Estúdio de Roteiros
                       </span>
                     ) : null}
                   </div>

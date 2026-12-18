@@ -19,3 +19,17 @@ export async function analyzeIdea(ideaId: string): Promise<{ idea: ContentIdea; 
     idea_id: ideaId,
   })
 }
+
+export async function generateIdeaFromReference(input: {
+  research_run_id: string
+  video_id: string
+  channel_id?: string | null
+}): Promise<{ idea: ContentIdea; model: string }> {
+  const body: Record<string, unknown> = {
+    action: 'from_reference',
+    research_run_id: input.research_run_id,
+    video_id: input.video_id,
+  }
+  if (input.channel_id) body.channel_id = input.channel_id
+  return invokeEdgeFunction<{ idea: ContentIdea; model: string }>('idea-lab', body)
+}

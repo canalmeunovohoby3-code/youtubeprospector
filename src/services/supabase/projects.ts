@@ -12,6 +12,7 @@ export type ProjectInput = {
   target_keyword: string | null
   status: VideoProject['status']
   planned_publish_at: string | null
+  strategy?: Json | null
 }
 
 export async function listProjects(): Promise<ProjectWithChannel[]> {
@@ -56,6 +57,7 @@ export async function createProject(input: ProjectInput): Promise<VideoProject> 
       target_keyword: input.target_keyword,
       status: input.status,
       planned_publish_at: input.planned_publish_at,
+      strategy: input.strategy ?? null,
     })
     .select('*')
     .single()
@@ -83,6 +85,7 @@ export async function updateProject(id: string, input: ProjectInput): Promise<Vi
       target_keyword: input.target_keyword,
       status: input.status,
       planned_publish_at: input.planned_publish_at,
+      ...(input.strategy !== undefined ? { strategy: input.strategy } : {}),
       updated_at: new Date().toISOString(),
     })
     .eq('id', id)
@@ -120,6 +123,7 @@ export function projectToInput(project: ProjectWithChannel): ProjectInput {
     target_keyword: project.target_keyword,
     status: project.status,
     planned_publish_at: project.planned_publish_at,
+    strategy: project.strategy,
   }
 }
 

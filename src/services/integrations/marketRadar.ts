@@ -3,17 +3,24 @@ import type { RadarKind } from '@/types/radar'
 import { invokeEdgeFunction } from './edge'
 
 export async function runMarketRadar(input: {
-  query: string
+  query?: string
   kind: RadarKind
+  channel_id?: string | null
 }): Promise<{ run: ResearchRun }> {
-  return invokeEdgeFunction<{ run: ResearchRun }>('market-radar', {
-    query: input.query,
-    kind: input.kind,
-  })
+  const body: Record<string, unknown> = { kind: input.kind }
+  if (input.query?.trim()) body.query = input.query.trim()
+  if (input.channel_id) body.channel_id = input.channel_id
+  return invokeEdgeFunction<{ run: ResearchRun }>('market-radar', body)
 }
 
-export async function mapChannelMarket(channelId: string): Promise<{ run: ResearchRun }> {
-  return invokeEdgeFunction<{ run: ResearchRun }>('market-map', {
-    channel_id: channelId,
-  })
+export async function mapChannelMarket(
+  input: string | { channel_id?: string | null; youtube_channel?: string | null },
+): Promise<{ run: ResearchRun }> {
+  if (typeof input === 'string') {
+    return invokeEdgeFunction<{ run: ResearchRun }>('market-map', { channel_id: input })
+  }
+  const body: Record<string, unknown> = {}
+  if (input.channel_id?.trim()) body.channel_id = input.channel_id.trim()
+  if (input.youtube_channel?.trim()) body.youtube_channel = input.youtube_channel.trim()
+  return invokeEdgeFunction<{ run: ResearchRun }>('market-map', body)
 }

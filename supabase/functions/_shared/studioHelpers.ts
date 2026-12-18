@@ -58,6 +58,7 @@ export type ChannelContext = {
   channel_id: string | null
   title: string | null
   niche: string | null
+  description?: string | null
   is_owned: boolean | null
   language: string
   audience: string | null
@@ -66,6 +67,71 @@ export type ChannelContext = {
   duration_minutes: number | null
   monetization_goal: string | null
   notes: string | null
+  channel_profile?: Record<string, unknown> | null
+  segment?: Record<string, unknown> | null
+  profile_generated_at?: string | null
+}
+
+export async function loadLatestChannelProfile(
+  client: SupabaseClient,
+  channelId: string,
+): Promise<{
+  run_id: string
+  generated_at: string | null
+  profile: Record<string, unknown> | null
+  segment: Record<string, unknown> | null
+  result: Record<string, unknown>
+} | null> {
+  const { data } = await client
+    .from('research_runs')
+    .select('id,result,created_at')
+    .eq('channel_id', channelId)
+    .eq('kind', 'channel_map')
+    .eq('status', 'completed')
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (!data || !isObject(data.result)) return null
+  const result = data.result as Record<string, unknown>
+  const segment = isObject(result.segment) ? result.segment : null
+  const storedProfile = isObject(result.channel_profile) ? result.channel_profile : null
+  if (!storedProfile && !segment) return null
+  const list = (value: unknown): string[] =>
+    Array.isArray(value)
+      ? value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      : []
+  // Compatibilidade com mapas antigos: deriva um perfil mínimo do segmento persistido.
+  const profile: Record<string, unknown> | null =
+    storedProfile ??
+    (segment
+      ? {
+          schema_version: 0,
+          derived_from_legacy_result: true,
+          main_niche: typeof segment.main_segment === 'string' ? segment.main_segment : '',
+          subniches: list(segment.subsegments),
+          recurring_themes: [],
+          content_formats: list(segment.content_formats),
+          narrative_visual_characteristics: [],
+          editorial_identity: '',
+          audience: list(segment.audience_characteristics),
+          competing_channels_and_formats: list(segment.competing_channels_and_formats),
+          potential_topics: [],
+          confidence: typeof segment.confidence === 'string' ? segment.confidence : 'media',
+          confidence_reason:
+            typeof segment.confidence_reason === 'string' && segment.confidence_reason
+              ? segment.confidence_reason
+              : 'Perfil derivado de um resultado anterior do Mapa de Mercado.',
+          limitations: list(segment.limitations),
+          evidence_items: Array.isArray(segment.evidence_items) ? segment.evidence_items : [],
+        }
+      : null)
+  return {
+    run_id: data.id as string,
+    generated_at: (data.created_at as string | null) ?? null,
+    profile,
+    segment,
+    result,
+  }
 }
 
 export async function loadChannelContext(
@@ -77,6 +143,7 @@ export async function loadChannelContext(
       channel_id: null,
       title: null,
       niche: null,
+      description: null,
       is_owned: null,
       language: 'pt-BR',
       audience: null,
@@ -85,6 +152,9 @@ export async function loadChannelContext(
       duration_minutes: null,
       monetization_goal: null,
       notes: null,
+      channel_profile: null,
+      segment: null,
+      profile_generated_at: null,
     }
   }
   const { data: channel, error } = await client
@@ -100,11 +170,13 @@ export async function loadChannelContext(
     .select('*')
     .eq('channel_id', channelId)
     .maybeSingle()
+  const latestProfile = await loadLatestChannelProfile(client, channelId)
 
   return {
     channel_id: channel.id as string,
     title: (channel.title as string | null) ?? null,
     niche: (channel.niche as string | null) ?? null,
+    description: (channel.description as string | null) ?? null,
     is_owned: (channel.is_owned as boolean | null) ?? null,
     language: (settings?.language as string | undefined) || 'pt-BR',
     audience: (settings?.target_audience as string | null | undefined) ?? null,
@@ -119,13 +191,16 @@ export async function loadChannelContext(
     monetization_goal:
       (settings?.monetization_goal as string | null | undefined) ?? null,
     notes: (settings?.notes as string | null | undefined) ?? null,
+    channel_profile: latestProfile?.profile ?? null,
+    segment: latestProfile?.segment ?? null,
+    profile_generated_at: latestProfile?.generated_at ?? null,
   }
 }
 
 export async function recentResearchContext(client: SupabaseClient, limit = 3): Promise<unknown[]> {
   const { data, error } = await client
     .from('research_runs')
-    .select('id,kind,query,summary,result,created_at')
+    .select('id,kind,query,summary,result,created_at,channel_id')
     .eq('status', 'completed')
     .order('created_at', { ascending: false })
     .limit(limit)
@@ -134,20 +209,32 @@ export async function recentResearchContext(client: SupabaseClient, limit = 3): 
     const result = (run.result ?? {}) as Record<string, unknown>
     const analysis = (result.analysis ?? {}) as Record<string, unknown>
     const videos = Array.isArray(result.videos) ? (result.videos as Array<Record<string, unknown>>) : []
+    const channelProfile = isObject(result.channel_profile) ? result.channel_profile : null
+    const segment = isObject(result.segment) ? result.segment : null
     return {
       id: run.id,
       kind: run.kind,
       query: run.query,
       summary: run.summary,
+      channel_id: run.channel_id ?? null,
       themes: Array.isArray(analysis.themes) ? analysis.themes : [],
       opportunities: Array.isArray(analysis.opportunities) ? analysis.opportunities : [],
-      videos: videos.slice(0, 8).map((video) => ({
+      channel_profile: channelProfile,
+      segment,
+      videos: videos.slice(0, 12).map((video) => ({
+        video_id: video.video_id,
         title: video.title,
-        channel: video.channel_title,
+        channel: video.channel_title ?? (isObject(result.channel) ? result.channel.title : null),
+        channel_id: video.channel_id,
         views: video.view_count,
         subscribers: video.subscriber_count,
+        published_at: video.published_at,
+        ratio: video.views_per_subscriber ?? null,
+        relative_performance: video.performance_vs_channel_sample ?? null,
         outlier: video.outlier,
+        strengths: Array.isArray(video.strengths) ? video.strengths : [],
         url: video.url,
+        thumbnail_url: video.thumbnail_url ?? null,
       })),
     }
   })

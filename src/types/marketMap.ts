@@ -24,6 +24,8 @@ export type MarketMapVideo = {
   relevance_reason: string
 }
 
+export type MarketMapChannelCategory = 'direct_competitor' | 'format_reference'
+
 export type MarketMapChannel = {
   channel_id: string
   title: string
@@ -39,12 +41,38 @@ export type MarketMapChannel = {
   stage: string
   is_small_or_medium: boolean
   is_known_competitor: boolean
+  channel_category: MarketMapChannelCategory
+  discovery_queries: string[]
   videos_analyzed: number
   outlier_count: number
   average_views: number | null
   average_duration_seconds: number | null
   similarity_reason: string
   videos: MarketMapVideo[]
+}
+
+export type MarketMapSegmentEvidence = {
+  statement: string
+  video_ids: string[]
+  video_titles: string[]
+}
+
+export type MarketMapChannelProfile = {
+  main_niche: string
+  subniches: string[]
+  recurring_themes: string[]
+  content_formats: string[]
+  narrative_visual_characteristics: string[]
+  editorial_identity: string
+  audience: string[]
+  competing_channels_and_formats: string[]
+  potential_topics: string[]
+  confidence: string
+  confidence_reason: string
+  limitations: string[]
+  direct_competitor_ids: string[]
+  format_reference_ids: string[]
+  generated_at: string | null
 }
 
 export type MarketMapEvidenceItem = {
@@ -79,22 +107,43 @@ export type MarketMapResult = {
     url: string
     description: string | null
     thumbnail_url: string | null
+    published_at: string | null
     subscriber_count: number | null
     hidden_subscriber_count: boolean
     video_count: number | null
     view_count: number | null
     is_owned: boolean
   }
+  channel_profile: MarketMapChannelProfile | null
   segment: {
     main_segment: string
     subsegments: string[]
+    recurring_themes: string[]
     content_formats: string[]
+    narrative_visual_characteristics: string[]
+    editorial_identity: string
     audience_characteristics: string[]
     competing_channels_and_formats: string[]
+    potential_topics: string[]
     editorial_summary: string
-    confidence: string
+    confidence: 'alta' | 'media' | 'baixa'
+    confidence_reason: string
+    limitations: string[]
     evidence: string[]
+    evidence_items: MarketMapSegmentEvidence[]
     search_queries: string[]
+    format_reference_queries: string[]
+    cadence: {
+      channel_age_days: number | null
+      videos_analyzed: number
+      uploads_span_days: number | null
+      uploads_per_month: number | null
+      median_days_between_uploads: number | null
+      long_form_count: number
+      short_count: number
+      most_common_format: string | null
+      most_common_duration_minutes: number | null
+    }
   }
   channels: MarketMapChannel[]
   videos: MarketMapVideo[]
@@ -124,6 +173,7 @@ export type MarketMapResult = {
     candidates_enriched: number
     selected_channel_videos: number
     selected_channel_snapshot_fallback: boolean
+    format_reference_queries?: string[]
     deepseek_model: string | null
   }
 }
@@ -206,6 +256,9 @@ function parseChannel(value: unknown): MarketMapChannel | null {
     stage: str(value.stage, 'unknown'),
     is_small_or_medium: value.is_small_or_medium === true,
     is_known_competitor: value.is_known_competitor === true,
+    channel_category:
+      value.channel_category === 'format_reference' ? 'format_reference' : 'direct_competitor',
+    discovery_queries: strList(value.discovery_queries),
     videos_analyzed: num(value.videos_analyzed) ?? 0,
     outlier_count: num(value.outlier_count) ?? 0,
     average_views: num(value.average_views),
@@ -219,10 +272,28 @@ export function parseMarketMapResult(value: Json | null): MarketMapResult | null
   if (!isObject(value)) return null
   const channelRaw = isObject(value.channel) ? value.channel : {}
   const segmentRaw = isObject(value.segment) ? value.segment : {}
+  const profileRaw = isObject(value.channel_profile) ? value.channel_profile : null
   const sourcesRaw = isObject(value.sources_summary) ? value.sources_summary : {}
   const channelId = str(channelRaw.youtube_channel_id)
   const channelTitle = str(channelRaw.title)
   if (!channelId && !channelTitle) return null
+  const evidenceStatements = strList(segmentRaw.evidence)
+  const evidenceItems: MarketMapSegmentEvidence[] = objectList(segmentRaw.evidence_items).map((item) => ({
+    statement: str(item.statement),
+    video_ids: strList(item.video_ids),
+    video_titles: strList(item.video_titles),
+  }))
+  if (evidenceItems.length === 0) {
+    for (const statement of evidenceStatements) {
+      evidenceItems.push({ statement, video_ids: [], video_titles: [] })
+    }
+  }
+  const cadenceRaw = isObject(segmentRaw.cadence) ? segmentRaw.cadence : {}
+  const rawConfidence = str(segmentRaw.confidence, 'media')
+  const confidence: MarketMapResult['segment']['confidence'] =
+    rawConfidence === 'alta' || rawConfidence === 'baixa' ? rawConfidence : 'media'
+  const limitations = strList(segmentRaw.limitations)
+  const profileConfidence = profileRaw ? str(profileRaw.confidence, confidence) : confidence
   return {
     channel: {
       youtube_channel_id: channelId,
@@ -232,22 +303,62 @@ export function parseMarketMapResult(value: Json | null): MarketMapResult | null
       url: str(channelRaw.url, `https://www.youtube.com/channel/${channelId}`),
       description: typeof channelRaw.description === 'string' ? channelRaw.description : null,
       thumbnail_url: typeof channelRaw.thumbnail_url === 'string' ? channelRaw.thumbnail_url : null,
+      published_at: typeof channelRaw.published_at === 'string' ? channelRaw.published_at : null,
       subscriber_count: num(channelRaw.subscriber_count),
       hidden_subscriber_count: channelRaw.hidden_subscriber_count === true,
       video_count: num(channelRaw.video_count),
       view_count: num(channelRaw.view_count),
       is_owned: channelRaw.is_owned === true,
     },
+    channel_profile: profileRaw
+      ? {
+          main_niche: str(profileRaw.main_niche, str(segmentRaw.main_segment)),
+          subniches: strList(profileRaw.subniches),
+          recurring_themes: strList(profileRaw.recurring_themes),
+          content_formats: strList(profileRaw.content_formats),
+          narrative_visual_characteristics: strList(profileRaw.narrative_visual_characteristics),
+          editorial_identity: str(profileRaw.editorial_identity),
+          audience: strList(profileRaw.audience),
+          competing_channels_and_formats: strList(profileRaw.competing_channels_and_formats),
+          potential_topics: strList(profileRaw.potential_topics),
+          confidence: profileConfidence === 'alta' || profileConfidence === 'baixa' ? profileConfidence : 'media',
+          confidence_reason: str(profileRaw.confidence_reason),
+          limitations: strList(profileRaw.limitations),
+          direct_competitor_ids: strList(profileRaw.direct_competitor_ids),
+          format_reference_ids: strList(profileRaw.format_reference_ids),
+          generated_at: typeof profileRaw.generated_at === 'string' ? profileRaw.generated_at : null,
+        }
+      : null,
     segment: {
       main_segment: str(segmentRaw.main_segment),
       subsegments: strList(segmentRaw.subsegments),
+      recurring_themes: strList(segmentRaw.recurring_themes),
       content_formats: strList(segmentRaw.content_formats),
+      narrative_visual_characteristics: strList(segmentRaw.narrative_visual_characteristics),
+      editorial_identity: str(segmentRaw.editorial_identity),
       audience_characteristics: strList(segmentRaw.audience_characteristics),
       competing_channels_and_formats: strList(segmentRaw.competing_channels_and_formats),
+      potential_topics: strList(segmentRaw.potential_topics),
       editorial_summary: str(segmentRaw.editorial_summary),
-      confidence: str(segmentRaw.confidence, 'media'),
-      evidence: strList(segmentRaw.evidence),
+      confidence,
+      confidence_reason: str(segmentRaw.confidence_reason),
+      limitations,
+      evidence: evidenceStatements,
+      evidence_items: evidenceItems,
       search_queries: strList(segmentRaw.search_queries),
+      format_reference_queries: strList(segmentRaw.format_reference_queries),
+      cadence: {
+        channel_age_days: num(cadenceRaw.channel_age_days),
+        videos_analyzed: num(cadenceRaw.videos_analyzed) ?? 0,
+        uploads_span_days: num(cadenceRaw.uploads_span_days),
+        uploads_per_month: num(cadenceRaw.uploads_per_month),
+        median_days_between_uploads: num(cadenceRaw.median_days_between_uploads),
+        long_form_count: num(cadenceRaw.long_form_count) ?? 0,
+        short_count: num(cadenceRaw.short_count) ?? 0,
+        most_common_format:
+          typeof cadenceRaw.most_common_format === 'string' ? cadenceRaw.most_common_format : null,
+        most_common_duration_minutes: num(cadenceRaw.most_common_duration_minutes),
+      },
     },
     channels: objectList(value.channels)
       .map(parseChannel)
@@ -296,6 +407,7 @@ export function parseMarketMapResult(value: Json | null): MarketMapResult | null
       candidates_enriched: num(sourcesRaw.candidates_enriched) ?? 0,
       selected_channel_videos: num(sourcesRaw.selected_channel_videos) ?? 0,
       selected_channel_snapshot_fallback: sourcesRaw.selected_channel_snapshot_fallback === true,
+      format_reference_queries: strList(sourcesRaw.format_reference_queries),
       deepseek_model:
         typeof sourcesRaw.deepseek_model === 'string' ? sourcesRaw.deepseek_model : null,
     },

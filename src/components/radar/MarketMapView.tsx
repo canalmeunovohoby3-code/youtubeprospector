@@ -264,6 +264,11 @@ function ChannelRow({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="font-display text-sm font-semibold text-ink">{channel.title}</span>
+              <Badge tone={channel.channel_category === 'format_reference' ? 'neutral' : 'brand'}>
+                {channel.channel_category === 'format_reference'
+                  ? 'Referência de formato'
+                  : 'Concorrente direto'}
+              </Badge>
               {channel.is_small_or_medium ? <Badge tone="brand">Canal pequeno/médio</Badge> : null}
               {channel.is_known_competitor ? <Badge tone="neutral">Concorrente cadastrado</Badge> : null}
               {channel.outlier_count > 0 ? (
@@ -297,7 +302,11 @@ function ChannelRow({
               ) : null}
             </div>
             <p className="mt-2 text-xs leading-relaxed text-ink-soft">
-              <span className="font-medium text-brand-300">Por que é semelhante:</span>{' '}
+              <span className="font-medium text-brand-300">
+                {channel.channel_category === 'format_reference'
+                  ? 'Por que inspira formato:'
+                  : 'Por que é concorrente direto:'}
+              </span>{' '}
               {channel.similarity_reason}
             </p>
             <p className="mt-1.5 text-[11px] font-medium text-brand-300">
@@ -387,6 +396,18 @@ export function MarketMapView({ run }: { run: ResearchRun }) {
 
   const visibleChannels = showAllChannels ? result.channels : result.channels.slice(0, 10)
   const visibleVideos = showAllVideos ? result.videos : result.videos.slice(0, 15)
+  const directCompetitorCount = result.channels.filter(
+    (item) => item.channel_category === 'direct_competitor',
+  ).length
+  const formatReferenceCount = result.channels.filter(
+    (item) => item.channel_category === 'format_reference',
+  ).length
+  const visibleDirectChannels = visibleChannels.filter(
+    (item) => item.channel_category !== 'format_reference',
+  )
+  const visibleFormatChannels = visibleChannels.filter(
+    (item) => item.channel_category === 'format_reference',
+  )
   const segment = result.segment
   const channel = result.channel
 
@@ -411,7 +432,21 @@ export function MarketMapView({ run }: { run: ResearchRun }) {
                 <p className="text-[10px] font-semibold tracking-[0.14em] text-brand-400 uppercase">
                   Mapa de mercado do canal
                 </p>
-                <Badge tone="brand">{segment.confidence === 'alta' ? 'Confiança alta' : segment.confidence === 'baixa' ? 'Confiança baixa' : 'Confiança média'}</Badge>
+                <Badge
+                  tone={
+                    segment.confidence === 'baixa'
+                      ? 'warning'
+                      : segment.confidence === 'alta'
+                        ? 'success'
+                        : 'brand'
+                  }
+                >
+                  {segment.confidence === 'alta'
+                    ? 'Confiança alta'
+                    : segment.confidence === 'baixa'
+                      ? 'Confiança baixa'
+                      : 'Confiança média'}
+                </Badge>
                 <Badge tone="neutral">Dados públicos reais</Badge>
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-2">
@@ -453,6 +488,8 @@ export function MarketMapView({ run }: { run: ResearchRun }) {
           </div>
           <div className="flex flex-wrap gap-2">
             <Badge tone="neutral">{result.channels.length} canal(is)</Badge>
+            <Badge tone="brand">{directCompetitorCount} concorrente(s) direto(s)</Badge>
+            <Badge tone="neutral">{formatReferenceCount} referência(s) de formato</Badge>
             <Badge tone="neutral">{result.videos.length} vídeo(s)</Badge>
             <Badge tone="brand">{result.opportunities.length} oportunidade(s)</Badge>
           </div>
@@ -499,6 +536,28 @@ export function MarketMapView({ run }: { run: ResearchRun }) {
               Segmento principal
             </p>
             <p className="mt-1 font-display text-lg font-semibold text-ink">{segment.main_segment}</p>
+            {segment.editorial_identity ? (
+              <p className="mt-1.5 text-[13px] leading-relaxed text-ink-soft">
+                <span className="font-medium text-brand-300">Identidade editorial:</span>{' '}
+                {segment.editorial_identity}
+              </p>
+            ) : null}
+            {(segment.confidence === 'baixa' || segment.confidence === 'media' || segment.limitations.length > 0) ? (
+              <div className="mt-3 space-y-1.5">
+                {segment.confidence_reason ? (
+                  <p className="text-xs leading-relaxed text-muted">
+                    <span className="font-medium text-ink-soft">Confiança {segment.confidence}:</span>{' '}
+                    {segment.confidence_reason}
+                  </p>
+                ) : null}
+                {segment.confidence === 'baixa' ? (
+                  <Alert tone="warning">
+                    Classificação com baixa confiança: os dados públicos analisados são insuficientes
+                    para afirmar o segmento com certeza. {segment.limitations.join(' ')}
+                  </Alert>
+                ) : null}
+              </div>
+            ) : null}
           </div>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <div>
@@ -542,22 +601,137 @@ export function MarketMapView({ run }: { run: ResearchRun }) {
               </ul>
             </div>
           </div>
-          {segment.evidence.length > 0 ? (
+          {segment.narrative_visual_characteristics.length > 0 ||
+          segment.recurring_themes.length > 0 ||
+          segment.potential_topics.length > 0 ? (
+            <div className="grid gap-4 border-t border-line/70 pt-4 md:grid-cols-3">
+              {segment.narrative_visual_characteristics.length > 0 ? (
+                <div>
+                  <p className="text-[10px] font-semibold tracking-[0.14em] text-faint uppercase">
+                    Características narrativas e visuais
+                  </p>
+                  <ul className="mt-2 space-y-1 text-[13px] leading-relaxed text-muted">
+                    {segment.narrative_visual_characteristics.map((item, index) => (
+                      <li key={`${item}-${index}`}>• {item}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+              {segment.recurring_themes.length > 0 ? (
+                <div>
+                  <p className="text-[10px] font-semibold tracking-[0.14em] text-faint uppercase">
+                    Temas recorrentes
+                  </p>
+                  <ul className="mt-2 space-y-1 text-[13px] leading-relaxed text-muted">
+                    {segment.recurring_themes.map((item, index) => (
+                      <li key={`${item}-${index}`}>• {item}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+              {segment.potential_topics.length > 0 ? (
+                <div>
+                  <p className="text-[10px] font-semibold tracking-[0.14em] text-faint uppercase">
+                    Assuntos com maior potencial
+                  </p>
+                  <ul className="mt-2 space-y-1 text-[13px] leading-relaxed text-muted">
+                    {segment.potential_topics.map((item, index) => (
+                      <li key={`${item}-${index}`}>• {item}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          {segment.cadence.videos_analyzed > 0 ? (
             <div className="border-t border-line/70 pt-3">
               <p className="text-[10px] font-semibold tracking-[0.14em] text-faint uppercase">
-                Evidências observadas no canal
+                Frequência e formato das publicações analisadas
               </p>
-              <ul className="mt-1.5 space-y-1 text-xs leading-relaxed text-muted">
-                {segment.evidence.map((item, index) => (
-                  <li key={`${item}-${index}`}>• {item}</li>
+              <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1.5 text-xs text-muted">
+                <span>
+                  Vídeos analisados: <span className="text-ink-soft tabular-nums">{segment.cadence.videos_analyzed}</span>
+                </span>
+                {segment.cadence.channel_age_days !== null ? (
+                  <span>
+                    Idade do canal: <span className="text-ink-soft tabular-nums">{segment.cadence.channel_age_days} dia(s)</span>
+                  </span>
+                ) : null}
+                {segment.cadence.uploads_per_month !== null ? (
+                  <span>
+                    Cadência estimada: <span className="text-ink-soft tabular-nums">{segment.cadence.uploads_per_month.toLocaleString('pt-BR')} uploads/mês</span>
+                  </span>
+                ) : null}
+                {segment.cadence.median_days_between_uploads !== null ? (
+                  <span>
+                    Intervalo mediano: <span className="text-ink-soft tabular-nums">{segment.cadence.median_days_between_uploads.toLocaleString('pt-BR')} dia(s)</span>
+                  </span>
+                ) : null}
+                {segment.cadence.most_common_format ? (
+                  <span>
+                    Formato predominante: <span className="text-ink-soft">{segment.cadence.most_common_format === 'short' ? 'Shorts' : segment.cadence.most_common_format === 'long_form' ? 'vídeos longos' : 'misto'}</span>
+                  </span>
+                ) : null}
+                {segment.cadence.long_form_count + segment.cadence.short_count > 0 ? (
+                  <span>
+                    Amostra: <span className="text-ink-soft tabular-nums">{segment.cadence.long_form_count} longo(s), {segment.cadence.short_count} curto(s)</span>
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+          {segment.evidence_items.length > 0 ? (
+            <div className="border-t border-line/70 pt-3">
+              <p className="text-[10px] font-semibold tracking-[0.14em] text-faint uppercase">
+                Evidências nos vídeos analisados
+              </p>
+              <ul className="mt-2 space-y-2 text-[13px] leading-relaxed text-ink-soft">
+                {segment.evidence_items.map((item, index) => (
+                  <li key={`${item.statement}-${index}`} className="rounded-xl border border-line bg-abyss-900/40 p-3">
+                    <p>{item.statement}</p>
+                    {item.video_ids.length > 0 ? (
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {item.video_ids.map((videoId, videoIndex) => (
+                          <a
+                            key={`${videoId}-${videoIndex}`}
+                            href={`https://www.youtube.com/watch?v=${videoId}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex max-w-full items-center gap-1 rounded-full border border-line-strong bg-overlay-2 px-2.5 py-1 text-[11px] text-brand-300 transition hover:border-brand-400/40 hover:text-brand-200"
+                          >
+                            <span className="truncate">
+                              {item.video_titles[videoIndex] ?? `Vídeo ${videoId}`}
+                            </span>
+                            <ArrowUpRight className="h-3 w-3 shrink-0" aria-hidden />
+                          </a>
+                        ))}
+                      </div>
+                    ) : null}
+                  </li>
                 ))}
               </ul>
             </div>
-          ) : null}
-          {segment.search_queries.length > 0 ? (
-            <p className="text-[11px] leading-relaxed text-faint">
-              Consultas usadas na descoberta: {segment.search_queries.map((query) => `"${query}"`).join(' · ')}
-            </p>
+          ) : (
+            <div className="border-t border-line/70 pt-3">
+              <Alert tone="warning">
+                Não há evidências suficientes nos vídeos analisados para sustentar a classificação
+                com confiança.
+              </Alert>
+            </div>
+          )}
+          {segment.search_queries.length > 0 || segment.format_reference_queries.length > 0 ? (
+            <div className="space-y-1 text-[11px] leading-relaxed text-faint">
+              {segment.search_queries.length > 0 ? (
+                <p>
+                  Consultas de concorrentes diretos: {segment.search_queries.map((query) => `"${query}"`).join(' · ')}
+                </p>
+              ) : null}
+              {segment.format_reference_queries.length > 0 ? (
+                <p>
+                  Consultas de referências de formato: {segment.format_reference_queries.map((query) => `"${query}"`).join(' · ')}
+                </p>
+              ) : null}
+            </div>
           ) : null}
         </CardContent>
       </Card>
@@ -567,37 +741,80 @@ export function MarketMapView({ run }: { run: ResearchRun }) {
           <div>
             <div className="flex items-center gap-2">
               <Radar className="h-4 w-4 text-brand-300" aria-hidden />
-              <CardTitle>Canais semelhantes</CardTitle>
+              <CardTitle>Canais encontrados</CardTitle>
               <Badge tone="neutral">{result.channels.length}</Badge>
+              <Badge tone="brand">{directCompetitorCount} concorrente(s) direto(s)</Badge>
+              <Badge tone="neutral">{formatReferenceCount} referência(s) de formato</Badge>
             </div>
             <CardDescription>
-              Ordenados por relevância editorial e desempenho relativo. Clique em um canal para ver
-              seus vídeos mais relevantes.
+              Separados em concorrentes diretos (mesma proposta editorial e público) e referências de
+              formato (outros segmentos com narrativas, experiências, desafios, simulações ou
+              storytelling inspiradores). Exibindo {visibleChannels.length} de {result.channels.length};
+              clique em um canal para ver seus vídeos mais relevantes.
             </CardDescription>
           </div>
         </CardHeader>
         <CardContent>
           {result.channels.length === 0 ? (
             <p className="rounded-xl border border-dashed border-line px-4 py-8 text-center text-[13px] leading-relaxed text-muted">
-              Nenhum canal semelhante foi encontrado pelos critérios de busca atuais. Tente novamente
-              ou cadastre concorrentes conhecidos para ampliar o contexto.
+              Nenhum canal foi encontrado pelos critérios de busca atuais. Tente novamente ou
+              cadastre concorrentes conhecidos para ampliar o contexto.
             </p>
           ) : (
-            <div className="space-y-2.5">
-              {visibleChannels.map((item) => (
-                <ChannelRow
-                  key={item.channel_id}
-                  channel={item}
-                  expanded={expandedChannelId === item.channel_id}
-                  onToggle={() =>
-                    setExpandedChannelId((current) =>
-                      current === item.channel_id ? null : item.channel_id,
-                    )
-                  }
-                  videoById={videoById}
-                  channelById={channelById}
-                />
-              ))}
+            <div className="space-y-5">
+              {visibleDirectChannels.length > 0 ? (
+                <section className="space-y-2.5">
+                  <div>
+                    <h3 className="font-display text-sm font-semibold text-ink">
+                      Concorrentes diretos
+                    </h3>
+                    <p className="mt-0.5 text-xs text-muted">
+                      Canais com proposta editorial e público semelhantes ao canal analisado.
+                    </p>
+                  </div>
+                  {visibleDirectChannels.map((item) => (
+                    <ChannelRow
+                      key={item.channel_id}
+                      channel={item}
+                      expanded={expandedChannelId === item.channel_id}
+                      onToggle={() =>
+                        setExpandedChannelId((current) =>
+                          current === item.channel_id ? null : item.channel_id,
+                        )
+                      }
+                      videoById={videoById}
+                      channelById={channelById}
+                    />
+                  ))}
+                </section>
+              ) : null}
+              {visibleFormatChannels.length > 0 ? (
+                <section className="space-y-2.5">
+                  <div>
+                    <h3 className="font-display text-sm font-semibold text-ink">
+                      Referências de formato
+                    </h3>
+                    <p className="mt-0.5 text-xs text-muted">
+                      Canais de outros segmentos que usam formatos narrativos, experiências, desafios,
+                      simulações ou storytelling para inspirar conteúdos originais.
+                    </p>
+                  </div>
+                  {visibleFormatChannels.map((item) => (
+                    <ChannelRow
+                      key={item.channel_id}
+                      channel={item}
+                      expanded={expandedChannelId === item.channel_id}
+                      onToggle={() =>
+                        setExpandedChannelId((current) =>
+                          current === item.channel_id ? null : item.channel_id,
+                        )
+                      }
+                      videoById={videoById}
+                      channelById={channelById}
+                    />
+                  ))}
+                </section>
+              ) : null}
               {result.channels.length > 10 ? (
                 <div className="pt-1 text-center">
                   <Button
@@ -607,7 +824,7 @@ export function MarketMapView({ run }: { run: ResearchRun }) {
                   >
                     {showAllChannels
                       ? 'Mostrar menos canais'
-                      : `Mostrar mais ${result.channels.length - 10} canal(is)`}
+                      : `Carregar mais ${result.channels.length - 10} canal(is) já analisado(s)`}
                   </Button>
                 </div>
               ) : null}
@@ -649,7 +866,7 @@ export function MarketMapView({ run }: { run: ResearchRun }) {
                   >
                     {showAllVideos
                       ? 'Mostrar menos vídeos'
-                      : `Mostrar mais ${result.videos.length - 15} vídeo(s)`}
+                      : `Carregar mais ${result.videos.length - 15} vídeo(s) já analisado(s)`}
                   </Button>
                 </div>
               ) : null}

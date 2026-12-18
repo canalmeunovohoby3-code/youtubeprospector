@@ -12,8 +12,16 @@ export type RadarCriteria = {
   min_multiplier_vs_channel_sample: number
   small_channel_max_subscribers: number
   channel_sample_min_videos: number
+  recent_video_days: number
+  recent_min_views_per_day: number
+  small_channel_tier_max: number
+  medium_channel_tier_max: number
   description: string
 }
+
+export type RadarChannelStage = 'novo' | 'pequeno' | 'medio' | 'estabelecido' | 'indefinido'
+
+export type RadarOpportunityIndicator = 'alta' | 'media' | 'baixa'
 
 export type RadarVideo = {
   video_id: string
@@ -34,6 +42,19 @@ export type RadarVideo = {
   views_per_subscriber: number | null
   performance_vs_channel_sample: number | null
   channel_sample_size: number
+  channel_baseline_source: 'channel_uploads' | 'query_sample' | 'none'
+  channel_age_days: number | null
+  channel_video_count: number | null
+  channel_stage: RadarChannelStage
+  growth_status: 'crescendo' | 'estavel' | 'indisponivel'
+  growth_multiplier: number | null
+  video_age_days: number | null
+  views_per_day: number | null
+  opportunity_indicator: RadarOpportunityIndicator
+  niche: string
+  subniche: string
+  strengths: string[]
+  attention_reason: string
   outlier: boolean
   outlier_reasons: string[]
   is_small_channel: boolean
@@ -77,6 +98,9 @@ export type RadarResult = {
   criteria: RadarCriteria
   videos: RadarVideo[]
   outliers: RadarVideo[]
+  queries_used: string[]
+  channel_id: string | null
+  channel_profile_used: boolean
   web_sources: RadarWebSource[]
   analysis: RadarAnalysis | null
   warnings: string[]
@@ -86,6 +110,8 @@ export type RadarResult = {
     firecrawl_sources: number
     deepseek_used: boolean
     deepseek_model: string | null
+    auto_profile: boolean
+    profile_niche: string | null
   }
 }
 
@@ -95,6 +121,10 @@ const DEFAULT_CRITERIA: RadarCriteria = {
   min_multiplier_vs_channel_sample: 2,
   small_channel_max_subscribers: 100000,
   channel_sample_min_videos: 2,
+  recent_video_days: 30,
+  recent_min_views_per_day: 500,
+  small_channel_tier_max: 10000,
+  medium_channel_tier_max: 100000,
   description: '',
 }
 
@@ -142,8 +172,34 @@ function parseCriteria(value: unknown): RadarCriteria {
       DEFAULT_CRITERIA.small_channel_max_subscribers,
     channel_sample_min_videos:
       asNumber(value.channel_sample_min_videos) ?? DEFAULT_CRITERIA.channel_sample_min_videos,
+    recent_video_days:
+      asNumber(value.recent_video_days) ?? DEFAULT_CRITERIA.recent_video_days,
+    recent_min_views_per_day:
+      asNumber(value.recent_min_views_per_day) ?? DEFAULT_CRITERIA.recent_min_views_per_day,
+    small_channel_tier_max:
+      asNumber(value.small_channel_tier_max) ?? DEFAULT_CRITERIA.small_channel_tier_max,
+    medium_channel_tier_max:
+      asNumber(value.medium_channel_tier_max) ?? DEFAULT_CRITERIA.medium_channel_tier_max,
     description: asString(value.description),
   }
+}
+
+function channelStage(value: unknown): RadarChannelStage {
+  return value === 'novo' || value === 'pequeno' || value === 'medio' || value === 'estabelecido'
+    ? value
+    : 'indefinido'
+}
+
+function growthStatus(value: unknown): RadarVideo['growth_status'] {
+  return value === 'crescendo' || value === 'estavel' ? value : 'indisponivel'
+}
+
+function opportunityIndicator(value: unknown): RadarOpportunityIndicator {
+  return value === 'alta' || value === 'media' ? value : 'baixa'
+}
+
+function baselineSource(value: unknown): RadarVideo['channel_baseline_source'] {
+  return value === 'channel_uploads' || value === 'query_sample' ? value : 'none'
 }
 
 function parseVideo(value: unknown): RadarVideo | null {
@@ -170,6 +226,19 @@ function parseVideo(value: unknown): RadarVideo | null {
     views_per_subscriber: asNumber(value.views_per_subscriber),
     performance_vs_channel_sample: asNumber(value.performance_vs_channel_sample),
     channel_sample_size: asNumber(value.channel_sample_size) ?? 0,
+    channel_baseline_source: baselineSource(value.channel_baseline_source),
+    channel_age_days: asNumber(value.channel_age_days),
+    channel_video_count: asNumber(value.channel_video_count),
+    channel_stage: channelStage(value.channel_stage),
+    growth_status: growthStatus(value.growth_status),
+    growth_multiplier: asNumber(value.growth_multiplier),
+    video_age_days: asNumber(value.video_age_days),
+    views_per_day: asNumber(value.views_per_day),
+    opportunity_indicator: opportunityIndicator(value.opportunity_indicator),
+    niche: asString(value.niche).trim(),
+    subniche: asString(value.subniche).trim(),
+    strengths: asStringArray(value.strengths, 6),
+    attention_reason: asString(value.attention_reason).trim(),
     outlier: asBoolean(value.outlier),
     outlier_reasons: asStringArray(value.outlier_reasons, 10),
     is_small_channel: asBoolean(value.is_small_channel),
@@ -235,6 +304,9 @@ export function parseRadarResult(value: Json | null): RadarResult | null {
     criteria: parseCriteria(value.criteria),
     videos,
     outliers: videos.filter((video) => video.outlier),
+    queries_used: asStringArray(value.queries_used, 10),
+    channel_id: typeof value.channel_id === 'string' ? value.channel_id : null,
+    channel_profile_used: asBoolean(value.channel_profile_used),
     web_sources: webSources,
     analysis: parseAnalysis(value.analysis),
     warnings: asStringArray(value.warnings, 20),
@@ -245,6 +317,9 @@ export function parseRadarResult(value: Json | null): RadarResult | null {
       deepseek_used: asBoolean(summary.deepseek_used),
       deepseek_model:
         typeof summary.deepseek_model === 'string' ? summary.deepseek_model : null,
+      auto_profile: asBoolean(summary.auto_profile),
+      profile_niche:
+        typeof summary.profile_niche === 'string' ? summary.profile_niche : null,
     },
   }
 }

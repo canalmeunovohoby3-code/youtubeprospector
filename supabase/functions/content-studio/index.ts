@@ -177,7 +177,8 @@ Deno.serve(async (req) => {
       const scriptSystem = `${buildSystemPrompt(getAgent('script-writer'), 'json')}
 
 Você está gerando um roteiro completo no Estúdio de Roteiros.
-Respeite rigorosamente as configurações do canal (nicho, público-alvo, tom de voz, idioma e pilares) e o idioma solicitado: ${language}.
+Respeite rigorosamente as configurações e a identidade editorial do canal (channel_profile, editorial_identity, narrative_visual_characteristics, nicho, público-alvo, tom de voz, idioma e pilares) e o idioma solicitado: ${language}.
+Se a ideia vinculada tiver premissa, development_summary, differentiation e reference_analysis, siga a ideia aprovada e mantenha coerência com a identidade do canal. Se houver um vídeo de referência (idea.analysis.reference), use-o SOMENTE como referência de mercado: NÃO copie título, roteiro, personagens, thumbnail, desenvolvimento narrativo específico nem estrutura criativa particular da referência.
 Duração alvo: aproximadamente ${duration} minutos (cerca de ${duration * 135} palavras no corpo do roteiro).
 Estrutura obrigatória: introdução/gancho, desenvolvimento com transições, clímax/payoff e conclusão com CTA. Trabalhe retenção, curiosidade e ritmo narrativo.
 Nunca invente estatísticas, estudos, fontes ou dados de mercado; quando um dado factual for necessário e não estiver no contexto, escreva "[DADO A CONFIRMAR]".
@@ -204,6 +205,7 @@ Retorne exclusivamente JSON:
                   niche: project.niche,
                   target_keyword: project.target_keyword,
                   status: project.status,
+                  strategy: project.strategy,
                 },
                 channel,
                 idea: ideaContext,

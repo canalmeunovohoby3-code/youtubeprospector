@@ -19,9 +19,16 @@ import {
   type RadarKind,
 } from '../_shared/marketRadar.ts'
 import { logOperation } from '../_shared/operationLog.ts'
+import { loadChannelContext } from '../_shared/studioHelpers.ts'
 
 function isRadarKind(value: string): value is RadarKind {
   return (RADAR_KINDS as readonly string[]).includes(value)
+}
+
+function fallbackProfileNiche(profile: Record<string, unknown> | null): string | null {
+  return typeof profile?.main_niche === 'string' && profile.main_niche.trim()
+    ? profile.main_niche.trim()
+    : null
 }
 
 function sanitizeJsonSafe(value: unknown): unknown {
@@ -70,18 +77,13 @@ Deno.serve(async (req) => {
     client = auth.client
 
     const body = await readJsonBody(req)
-    const query = typeof body.query === 'string' ? body.query.trim() : ''
+    const queryInput = typeof body.query === 'string' ? body.query.trim() : ''
     const kind = typeof body.kind === 'string' ? body.kind.trim() : ''
+    const channelId =
+      typeof body.channel_id === 'string' && body.channel_id.trim()
+        ? body.channel_id.trim()
+        : null
 
-    if (query.length < 2) {
-      throw new HttpError(
-        'Informe um nicho, subnicho ou palavra-chave com pelo menos 2 caracteres.',
-        400,
-      )
-    }
-    if (query.length > 120) {
-      throw new HttpError('A consulta excede o limite de 120 caracteres.', 400)
-    }
     if (!isRadarKind(kind)) {
       throw new HttpError(
         'Tipo de pesquisa inválido. Use niche_scan, keyword_scan, outlier_scan ou opportunity_scan.',
@@ -89,15 +91,47 @@ Deno.serve(async (req) => {
       )
     }
 
+    const channelContext = channelId ? await loadChannelContext(auth.client, channelId) : null
+    const profile = channelContext?.channel_profile ?? null
+    const profileNiche =
+      (typeof profile?.main_niche === 'string' && profile.main_niche) ||
+      channelContext?.niche ||
+      channelContext?.title ||
+      ''
+    const query = queryInput || profileNiche
+    if (query.length < 2) {
+      throw new HttpError(
+        'Informe um nicho, subnicho ou palavra-chave com pelo menos 2 caracteres ou selecione um canal com perfil identificado.',
+        400,
+      )
+    }
+    if (query.length > 120) {
+      throw new HttpError('A consulta excede o limite de 120 caracteres.', 400)
+    }
+    const profileQueries: string[] = []
+    const pushQuery = (value: unknown) => {
+      if (typeof value === 'string' && value.trim().length >= 2 && value.trim().length <= 120) {
+        profileQueries.push(value.trim())
+      }
+    }
+    pushQuery(profileNiche)
+    for (const item of Array.isArray(profile?.subniches) ? profile.subniches : []) pushQuery(item)
+    for (const item of Array.isArray(profile?.recurring_themes) ? profile.recurring_themes : []) {
+      pushQuery(item)
+    }
+
     const { data: created, error: insertError } = await auth.client
       .from('research_runs')
       .insert({
         user_id: auth.user.id,
+        channel_id: channelId,
         kind,
         query,
         parameters: {
           sources: ['youtube_data_api_v3', 'firecrawl', 'deepseek'],
           criteria: OUTLIER_CRITERIA,
+          channel_id: channelId,
+          auto_profile: Boolean(profile),
         },
         status: 'running',
         started_at: new Date().toISOString(),
@@ -110,16 +144,24 @@ Deno.serve(async (req) => {
     runId = created.id as string
 
     // 1. Coleta real na YouTube Data API v3
-    const youtube = await collectYouTubeData(query, kind)
+    const youtube = await collectYouTubeData(query, kind, {
+      profileQueries: profileQueries.filter((item) => item.toLowerCase() !== query.toLowerCase()),
+    })
 
     // 2. Coleta complementar no Firecrawl (não fatal se falhar)
     const web = await collectWebSources(query)
     const warnings = [...youtube.warnings]
     if (web.warning) warnings.push(web.warning)
+    if (profile && profile.confidence === 'baixa') {
+      warnings.push(
+        'O perfil de mercado usado nesta pesquisa tem baixa confiança; trate nicho e subnichos como hipótese até atualizar o Mapa de Mercado com mais dados.',
+      )
+    }
 
     // 3. Interpretação pelo DeepSeek apenas sobre dados reais coletados
     const hasData = youtube.videos.length > 0 || web.sources.length > 0
     let analysis: RadarAnalysis
+    let videos = youtube.videos
     let model: string | null = null
     let usage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | null =
       null
@@ -132,10 +174,42 @@ Deno.serve(async (req) => {
         videos: youtube.videos,
         webSources: web.sources,
         warnings,
+        channelProfile: profile,
+        channelContext: channelContext
+          ? {
+              title: channelContext.title,
+              niche: channelContext.niche,
+              audience: channelContext.audience,
+              tone: channelContext.tone,
+              pillars: channelContext.pillars,
+              notes: channelContext.notes,
+            }
+          : null,
       })
       analysis = ai.analysis
       model = ai.model
       usage = ai.usage
+      const fallbackNiche =
+        (typeof profile?.main_niche === 'string' && profile.main_niche) ||
+        channelContext?.niche ||
+        query
+      videos = youtube.videos.map((video) => {
+        const insight = ai.videoInsights.get(video.video_id)
+        if (!insight) {
+          return {
+            ...video,
+            niche: video.niche || fallbackNiche,
+          }
+        }
+        return {
+          ...video,
+          niche: insight.niche || video.niche || fallbackNiche,
+          subniche: insight.subniche || video.subniche,
+          opportunity_indicator: insight.opportunity_indicator || video.opportunity_indicator,
+          attention_reason: insight.attention_reason || video.attention_reason,
+          strengths: insight.strengths.length > 0 ? insight.strengths : video.strengths,
+        }
+      })
     } else {
       analysis = {
         summary:
@@ -151,24 +225,30 @@ Deno.serve(async (req) => {
       }
     }
 
-    const outliers = youtube.videos.filter((video) => video.outlier)
+    const outliers = videos.filter((video) => video.outlier)
     const noResults = !hasData
     const resultPayload = {
       query,
       kind,
       criteria: youtube.criteria,
       search_orders: youtube.search_orders,
-      videos: youtube.videos,
+      queries_used: youtube.queries_used,
+      channel_id: channelId,
+      channel_profile_used: Boolean(profile),
+      videos,
       outliers,
       web_sources: web.sources,
       analysis,
       warnings,
       no_results: noResults,
       sources_summary: {
-        youtube_videos: youtube.videos.length,
+        youtube_videos: videos.length,
         firecrawl_sources: web.sources.length,
         deepseek_used: hasData,
         deepseek_model: model,
+        queries_attempted: youtube.queries_used.length,
+        auto_profile: Boolean(profile),
+        profile_niche: fallbackProfileNiche(profile),
       },
     }
 
@@ -199,7 +279,7 @@ Deno.serve(async (req) => {
         hint: updateError?.hint,
         payloadBytes: serializedResult.length,
         bodyBytes: JSON.stringify(updateBody).length,
-        videos: youtube.videos.length,
+        videos: videos.length,
         webSources: web.sources.length,
       })
       throw new HttpError('Não foi possível salvar o resultado da pesquisa no histórico.', 500)
@@ -213,10 +293,11 @@ Deno.serve(async (req) => {
       status: 'success',
       detail: {
         kind,
-        videos: youtube.videos.length,
+        videos: videos.length,
         outliers: outliers.length,
         web_sources: web.sources.length,
         deepseek_used: hasData,
+        auto_profile: Boolean(profile),
       },
     })
 

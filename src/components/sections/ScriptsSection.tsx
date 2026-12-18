@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   CalendarClock,
   Copy,
@@ -58,6 +58,9 @@ const scriptStatusTone: Record<ScriptWithProject['status'], 'neutral' | 'warning
 export function ScriptsSection() {
   const { previewMode } = useAuth()
   const toast = useToast()
+  const [searchParams] = useSearchParams()
+  const requestedProjectId = searchParams.get('project')
+  const requestedIdeaId = searchParams.get('idea')
   const { data, loading, error, reload } = useQuery<StudioQueryData>(
     async () => {
       if (previewMode) return { projects: [], channels: [], scripts: [], ideas: [] }
@@ -83,6 +86,7 @@ export function ScriptsSection() {
   const [genDuration, setGenDuration] = useState('')
   const [generating, setGenerating] = useState(false)
   const [genError, setGenError] = useState<string | null>(null)
+  const [autoOpenedKey, setAutoOpenedKey] = useState<string | null>(null)
 
   const projects = data?.projects ?? []
   const channels = data?.channels ?? []
@@ -92,6 +96,25 @@ export function ScriptsSection() {
   useEffect(() => {
     if (!selectedScriptId && scripts.length > 0) setSelectedScriptId(scripts[0].id)
   }, [scripts, selectedScriptId])
+
+  useEffect(() => {
+    if (!requestedProjectId || !data) return
+    const key = `${requestedProjectId}|${requestedIdeaId ?? ''}`
+    if (autoOpenedKey === key) return
+    const project = data.projects.find((item) => item.id === requestedProjectId)
+    if (!project) return
+    setAutoOpenedKey(key)
+    setGenError(null)
+    setGenerateProject(project)
+    setGenIdeaId(
+      requestedIdeaId && data.ideas.some((idea) => idea.id === requestedIdeaId)
+        ? requestedIdeaId
+        : '',
+    )
+    setGenTopic('')
+    setGenLanguage('')
+    setGenDuration('')
+  }, [requestedProjectId, requestedIdeaId, data, autoOpenedKey])
 
   const selectedScript = scripts.find((script) => script.id === selectedScriptId) ?? scripts[0] ?? null
 

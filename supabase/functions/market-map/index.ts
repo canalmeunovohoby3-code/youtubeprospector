@@ -57,16 +57,80 @@ Deno.serve(async (req) => {
     userId = auth.user.id
     client = auth.client
     const body = await readJsonBody(req)
-    const channelId = typeof body.channel_id === 'string' ? body.channel_id.trim() : ''
-    if (!channelId) throw new HttpError('Informe o channel_id do canal a ser analisado.', 400)
+    const channelIdInput = typeof body.channel_id === 'string' ? body.channel_id.trim() : ''
+    const channelReferenceRaw =
+      typeof body.youtube_channel === 'string'
+        ? body.youtube_channel.trim()
+        : typeof body.channel_url === 'string'
+          ? body.channel_url.trim()
+          : typeof body.channel === 'string'
+            ? body.channel.trim()
+            : ''
+    if (!channelIdInput && !channelReferenceRaw) {
+      throw new HttpError('Informe o channel_id ou o link/@handle/ID de um canal do YouTube.', 400)
+    }
 
-    const { data: channel, error: channelError } = await auth.client
-      .from('channels')
-      .select('*')
-      .eq('id', channelId)
-      .maybeSingle()
-    if (channelError) throw new HttpError('Não foi possível carregar o canal.', 500)
-    if (!channel) throw new HttpError('Canal não encontrado.', 404)
+    let channelId = channelIdInput
+    let channel: Record<string, unknown> | null = null
+    let channelCreatedFromReference = false
+    if (channelId) {
+      const { data: found, error: channelError } = await auth.client
+        .from('channels')
+        .select('*')
+        .eq('id', channelId)
+        .maybeSingle()
+      if (channelError) throw new HttpError('Não foi possível carregar o canal.', 500)
+      if (!found) throw new HttpError('Canal não encontrado.', 404)
+      channel = found as Record<string, unknown>
+    } else {
+      const reference = channelReferenceRaw
+      const isChannelId = /^UC[\w-]{10,}$/.test(reference)
+      const handle = reference.startsWith('@')
+        ? reference
+        : /youtube\.com\/(@[\w.-]+)/i.exec(reference)?.[1] ??
+          (!/^https?:\/\//i.test(reference) && !/\s|\//.test(reference) ? `@${reference}` : null)
+      const url = reference.startsWith('@')
+        ? `https://www.youtube.com/${reference}`
+        : /^https?:\/\//i.test(reference)
+          ? reference
+          : handle
+            ? `https://www.youtube.com/${handle}`
+            : null
+      const youtubeId = await resolveYoutubeChannelId({
+        youtube_channel_id: isChannelId ? reference : null,
+        handle,
+        url,
+      })
+      const { data: existing, error: existingError } = await auth.client
+        .from('channels')
+        .select('*')
+        .eq('youtube_channel_id', youtubeId)
+        .maybeSingle()
+      if (existingError) throw new HttpError('Não foi possível localizar o canal cadastrado.', 500)
+      if (existing) {
+        channel = existing as Record<string, unknown>
+        channelId = existing.id as string
+      } else {
+        const { data: inserted, error: insertChannelError } = await auth.client
+          .from('channels')
+          .insert({
+            user_id: auth.user.id,
+            youtube_channel_id: youtubeId,
+            title: handle ?? reference,
+            handle,
+            url: url ?? `https://www.youtube.com/channel/${youtubeId}`,
+            is_owned: false,
+          })
+          .select('*')
+          .single()
+        if (insertChannelError || !inserted) {
+          throw new HttpError('Não foi possível cadastrar automaticamente o canal informado.', 500)
+        }
+        channel = inserted as Record<string, unknown>
+        channelId = inserted.id as string
+        channelCreatedFromReference = true
+      }
+    }
 
     const { data: settings } = await auth.client
       .from('channel_settings')
@@ -123,6 +187,7 @@ Deno.serve(async (req) => {
         channel_id: channelId,
         kind: 'channel_map',
         query: `Mapa de mercado: ${channel.title}`,
+        // channel_id below is always resolved (existing or auto-registered)
         parameters: {
           action: 'channel_market_map',
           criteria: MAP_CRITERIA,
@@ -150,6 +215,27 @@ Deno.serve(async (req) => {
       videos: selectedChannel.videos,
     })
     const segment = classified.segment
+    const channelIdentityUpdate: Record<string, unknown> = {}
+    // Só propaga o nicho identificado para o canal quando a classificação não é explicitamente incerta.
+    if (segment.confidence !== 'baixa' && segment.main_segment.trim()) {
+      channelIdentityUpdate.niche = segment.main_segment
+    }
+    if (channelCreatedFromReference) {
+      channelIdentityUpdate.title = selectedChannel.title
+      channelIdentityUpdate.handle = selectedChannel.handle
+      channelIdentityUpdate.url = selectedChannel.url
+      channelIdentityUpdate.description = selectedChannel.description
+      channelIdentityUpdate.thumbnail_url = selectedChannel.thumbnail_url
+    }
+    if (Object.keys(channelIdentityUpdate).length > 0) {
+      const { error: channelUpdateError } = await auth.client
+        .from('channels')
+        .update(channelIdentityUpdate)
+        .eq('id', channelId)
+      if (channelUpdateError) {
+        console.warn('market-map: não foi possível atualizar nicho/dados do canal', channelUpdateError.message)
+      }
+    }
 
     // 3. Descoberta de canais semelhantes via YouTube Data API
     const discovery = await discoverCandidates({
@@ -208,10 +294,63 @@ Deno.serve(async (req) => {
       segment.editorial_summary ||
       `Mapa de mercado de ${selectedChannel.title}: segmento "${segment.main_segment}", ${analysis.channels.length} canal(is) semelhante(s) e ${analysis.videos.length} vídeo(s) relevante(s).`
 
+    const directCompetitors = analysis.channels.filter(
+      (item) => item.channel_category === 'direct_competitor',
+    )
+    const formatReferences = analysis.channels.filter(
+      (item) => item.channel_category === 'format_reference',
+    )
+    const uniqueStrings = (values: unknown[]): string[] =>
+      Array.from(new Set(values.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)))
+    const channelProfile = sanitizeJsonSafe({
+      schema_version: 1,
+      generated_at: new Date().toISOString(),
+      channel: {
+        db_channel_id: channelId,
+        youtube_channel_id: selectedChannel.youtube_channel_id,
+        title: selectedChannel.title,
+        handle: selectedChannel.handle,
+        description: selectedChannel.description,
+        country: selectedChannel.country,
+        published_at: selectedChannel.published_at,
+        subscriber_count: selectedChannel.subscriber_count,
+        hidden_subscriber_count: selectedChannel.hidden_subscriber_count,
+        video_count: selectedChannel.video_count,
+        view_count: selectedChannel.view_count,
+        is_owned: channel.is_owned === true,
+      },
+      main_niche: segment.main_segment,
+      subniches: segment.subsegments,
+      recurring_themes: uniqueStrings([
+        ...segment.recurring_themes,
+        ...analysis.themes.map((item) => item.name),
+      ]),
+      content_formats: segment.content_formats,
+      narrative_visual_characteristics: segment.narrative_visual_characteristics,
+      editorial_identity: segment.editorial_identity,
+      audience: segment.audience_characteristics,
+      competing_channels_and_formats: segment.competing_channels_and_formats,
+      potential_topics: uniqueStrings([
+        ...segment.potential_topics,
+        ...analysis.underexplored_topics.map((item) => item.topic),
+        ...analysis.opportunities.map((item) => item.title),
+      ]),
+      cadence: segment.cadence,
+      confidence: segment.confidence,
+      confidence_reason: segment.confidence_reason,
+      limitations: segment.limitations,
+      evidence_items: segment.evidence_items,
+      editorial_summary: segment.editorial_summary,
+      search_queries: segment.search_queries,
+      format_reference_queries: segment.format_reference_queries,
+      direct_competitor_ids: uniqueStrings(directCompetitors.map((item) => item.channel_id)),
+      format_reference_ids: uniqueStrings(formatReferences.map((item) => item.channel_id)),
+    })
+
     const inputTokens =
-      (classified.usage?.prompt_tokens ?? 0) + (selectionUsage?.prompt_tokens ?? 0)
+      Number(classified.usage?.prompt_tokens ?? 0) + (selectionUsage?.prompt_tokens ?? 0)
     const outputTokens =
-      (classified.usage?.completion_tokens ?? 0) + (selectionUsage?.completion_tokens ?? 0)
+      Number(classified.usage?.completion_tokens ?? 0) + (selectionUsage?.completion_tokens ?? 0)
 
     const resultPayload = sanitizeJsonSafe({
       map_kind: 'channel_market_map',
@@ -224,12 +363,14 @@ Deno.serve(async (req) => {
         description: selectedChannel.description,
         thumbnail_url: selectedChannel.thumbnail_url,
         country: selectedChannel.country,
+        published_at: selectedChannel.published_at,
         subscriber_count: selectedChannel.subscriber_count,
         hidden_subscriber_count: selectedChannel.hidden_subscriber_count,
         video_count: selectedChannel.video_count,
         view_count: selectedChannel.view_count,
         is_owned: channel.is_owned === true,
       },
+      channel_profile: channelProfile,
       segment,
       criteria: MAP_CRITERIA,
       channels: analysis.channels,
@@ -282,7 +423,10 @@ Deno.serve(async (req) => {
       detail: {
         channel_id: channelId,
         segment: segment.main_segment,
+        confidence: segment.confidence,
         channels: analysis.channels.length,
+        direct_competitors: directCompetitors.length,
+        format_references: formatReferences.length,
         videos: analysis.videos.length,
         opportunities: analysis.opportunities.length,
         warnings: warnings.length,
