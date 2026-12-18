@@ -33,3 +33,17 @@ export async function generateIdeaFromReference(input: {
   if (input.channel_id) body.channel_id = input.channel_id
   return invokeEdgeFunction<{ idea: ContentIdea; model: string }>('idea-lab', body)
 }
+
+export async function generateIdeaFromRecommendation(input: {
+  research_run_id: string
+  recommendation_id: string
+  channel_id?: string | null
+}): Promise<{ idea: ContentIdea; model: string }> {
+  const body: Record<string, unknown> = {
+    action: 'from_recommendation',
+    research_run_id: input.research_run_id,
+    recommendation_id: input.recommendation_id,
+  }
+  if (input.channel_id) body.channel_id = input.channel_id
+  return invokeEdgeFunction<{ idea: ContentIdea; model: string }>('idea-lab', body)
+}

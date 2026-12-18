@@ -23,13 +23,14 @@ import { Field, Select } from '@/components/ui/Field'
 import { useToast } from '@/components/ui/useToast'
 import { researchKindMeta, researchStatusMeta } from '@/lib/labels'
 import { formatDate, formatDateTime, getErrorMessage } from '@/lib/utils'
-import { generateIdeaFromReference } from '@/services/integrations/ideaLab'
+import { generateIdeaFromRecommendation, generateIdeaFromReference } from '@/services/integrations/ideaLab'
 import type { ResearchRun } from '@/types/domain'
 import {
   parseRadarResult,
   type RadarChannel,
   type RadarChannelStage,
   type RadarPerformanceLevel,
+  type RadarRecommendation,
   type RadarRelevance,
   type RadarVideo,
 } from '@/types/radar'
@@ -81,6 +82,241 @@ const referenceMeta: Record<string, { label: string; tone: 'brand' | 'neutral' |
   direct_competitor: { label: 'Concorrente direto', tone: 'brand' },
   format_reference: { label: 'Referência de formato', tone: 'neutral' },
   adjacent: { label: 'Canal adjacente', tone: 'success' },
+}
+
+const recommendationPriorityMeta: Record<
+  RadarRecommendation['priority'],
+  { label: string; tone: 'success' | 'brand' | 'warning' }
+> = {
+  alta_prioridade: { label: 'Alta prioridade', tone: 'success' },
+  boa_oportunidade: { label: 'Boa oportunidade', tone: 'brand' },
+  oportunidade_experimental: { label: 'Oportunidade experimental', tone: 'warning' },
+}
+
+const recommendationTypeLabel: Record<RadarRecommendation['opportunity_type'], string> = {
+  tema_validado: 'Tema validado',
+  fora_da_curva: 'Vídeo fora da curva',
+  tendencia_emergente: 'Tendência emergente',
+  lacuna_de_conteudo: 'Lacuna de conteúdo',
+  novo_angulo: 'Novo ângulo',
+  oportunidade_de_formato: 'Oportunidade de formato',
+  adaptacao: 'Adaptação de outro segmento',
+}
+
+const recommendationScoreLabels: Array<{
+  key: keyof RadarRecommendation['scores']
+  label: string
+}> = [
+  { key: 'editorial_relevance', label: 'Relevância editorial' },
+  { key: 'audience_interest', label: 'Interesse do público' },
+  { key: 'differentiation', label: 'Diferenciação' },
+  { key: 'production_viability', label: 'Viabilidade de produção' },
+  { key: 'analysis_confidence', label: 'Confiança da análise' },
+]
+
+function scoreTone(level: 'alta' | 'media' | 'baixa'): 'success' | 'warning' | 'neutral' {
+  return level === 'alta' ? 'success' : level === 'media' ? 'warning' : 'neutral'
+}
+
+function RecommendationCard({
+  recommendation,
+  sending,
+  onSend,
+}: {
+  recommendation: RadarRecommendation
+  sending: boolean
+  onSend: (recommendation: RadarRecommendation) => void
+}) {
+  const priority = recommendationPriorityMeta[recommendation.priority]
+  const potential = recommendation.estimated_potential
+  const potentialLabel =
+    potential.level === 'alto'
+      ? 'Potencial alto'
+      : potential.level === 'medio'
+        ? 'Potencial médio'
+        : 'Experimental / hipótese'
+  const channelRefs = recommendation.references.channels
+  const videoRefs = recommendation.references.videos
+
+  return (
+    <article className="rounded-2xl border border-brand-400/20 bg-abyss-900/40 p-4 sm:p-5">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge tone={priority.tone}>{priority.label}</Badge>
+        <Badge tone="neutral">{recommendationTypeLabel[recommendation.opportunity_type]}</Badge>
+        <Badge tone={scoreTone(potential.confidence)}>Confiança {potential.confidence}</Badge>
+        <Badge tone="brand">{potentialLabel}</Badge>
+      </div>
+
+      <h3 className="mt-3 font-display text-base leading-snug font-semibold tracking-[-0.01em] text-ink">
+        {recommendation.suggested_title}
+      </h3>
+      <p className="mt-2 text-[13px] leading-relaxed text-ink-soft">{recommendation.idea}</p>
+
+      <div className="mt-4 grid gap-3 text-[13px] leading-relaxed md:grid-cols-2">
+        {recommendation.why_it_can_work ? (
+          <div className="rounded-xl border border-line bg-panel/50 p-3">
+            <p className="text-[10px] font-semibold tracking-[0.14em] text-brand-400 uppercase">
+              Por que essa ideia pode funcionar
+            </p>
+            <p className="mt-1 text-ink-soft">{recommendation.why_it_can_work}</p>
+          </div>
+        ) : null}
+        {recommendation.channel_fit ? (
+          <div className="rounded-xl border border-line bg-panel/50 p-3">
+            <p className="text-[10px] font-semibold tracking-[0.14em] text-brand-400 uppercase">
+              Adequação ao canal
+            </p>
+            <p className="mt-1 text-ink-soft">{recommendation.channel_fit}</p>
+          </div>
+        ) : null}
+        {recommendation.differential ? (
+          <div className="rounded-xl border border-line bg-panel/50 p-3 md:col-span-2">
+            <p className="text-[10px] font-semibold tracking-[0.14em] text-brand-400 uppercase">
+              Diferencial / abordagem original
+            </p>
+            <p className="mt-1 text-ink-soft">{recommendation.differential}</p>
+          </div>
+        ) : null}
+      </div>
+
+      {recommendation.opportunity_signals.length > 0 ? (
+        <div className="mt-3">
+          <p className="text-[10px] font-semibold tracking-[0.14em] text-brand-400 uppercase">
+            Sinais de oportunidade
+          </p>
+          <ul className="mt-1.5 flex flex-wrap gap-1.5">
+            {recommendation.opportunity_signals.map((signal, index) => (
+              <li
+                key={`${signal}-${index}`}
+                className="rounded-lg border border-line bg-overlay-2 px-2.5 py-1 text-[11px] leading-relaxed text-ink-soft"
+              >
+                {signal}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl border border-line bg-abyss-900/40 p-3 sm:grid-cols-5">
+        {recommendationScoreLabels.map((item) => {
+          const level = recommendation.scores[item.key]
+          return (
+            <div key={item.key}>
+              <p className="text-[10px] tracking-wide text-faint uppercase">{item.label}</p>
+              <div className="mt-1">
+                <Badge tone={scoreTone(level)}>{level}</Badge>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      <p className="mt-3 rounded-xl border border-line/70 bg-overlay-2/40 px-3 py-2 text-xs leading-relaxed text-muted">
+        <span className="font-medium text-ink-soft">Potencial estimado ({potential.level}):</span>{' '}
+        {potential.justification}
+        {' '}Avaliação qualitativa baseada nos dados reais desta pesquisa; sem promessa de visualizações.
+      </p>
+
+      <div className="mt-4 grid gap-3 lg:grid-cols-2">
+        {videoRefs.length > 0 ? (
+          <div>
+            <p className="text-[10px] font-semibold tracking-[0.14em] text-faint uppercase">
+              Vídeos de referência ({videoRefs.length})
+            </p>
+            <ul className="mt-1.5 space-y-2">
+              {videoRefs.map((video) => (
+                <li key={video.video_id} className="flex gap-2.5 rounded-xl border border-line bg-panel/40 p-2.5">
+                  {video.thumbnail_url ? (
+                    <a href={video.url} target="_blank" rel="noopener noreferrer" className="shrink-0">
+                      <img
+                        src={video.thumbnail_url}
+                        alt=""
+                        loading="lazy"
+                        className="h-12 w-20 rounded-lg border border-line object-cover"
+                      />
+                    </a>
+                  ) : null}
+                  <div className="min-w-0 flex-1">
+                    <a
+                      href={video.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-start gap-1 text-xs leading-snug font-medium text-ink-soft transition hover:text-brand-200"
+                    >
+                      <span className="line-clamp-2">{video.title}</span>
+                      <ArrowUpRight className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
+                    </a>
+                    <p className="mt-0.5 text-[11px] text-muted">
+                      {video.channel_title}
+                      {video.view_count !== null ? ` · ${formatNumber(video.view_count)} views` : ''}
+                      {video.subscriber_count !== null ? ` · ${formatNumber(video.subscriber_count)} inscritos` : ''}
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-faint">
+                      Relevância {video.relevance} · Desempenho {video.performance_level.replaceAll('_', ' ')}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {channelRefs.length > 0 ? (
+          <div>
+            <p className="text-[10px] font-semibold tracking-[0.14em] text-faint uppercase">
+              Canais de referência ({channelRefs.length})
+            </p>
+            <ul className="mt-1.5 space-y-2">
+              {channelRefs.map((channel) => (
+                <li key={channel.channel_id} className="flex gap-2.5 rounded-xl border border-line bg-panel/40 p-2.5">
+                  {channel.thumbnail_url ? (
+                    <a href={channel.url} target="_blank" rel="noopener noreferrer" className="shrink-0">
+                      <img
+                        src={channel.thumbnail_url}
+                        alt=""
+                        loading="lazy"
+                        className="h-10 w-10 rounded-full border border-line object-cover"
+                      />
+                    </a>
+                  ) : null}
+                  <div className="min-w-0 flex-1">
+                    <a
+                      href={channel.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-start gap-1 text-xs leading-snug font-medium text-ink-soft transition hover:text-brand-200"
+                    >
+                      <span className="truncate">{channel.title}</span>
+                      <ArrowUpRight className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
+                    </a>
+                    <p className="mt-0.5 text-[11px] text-muted">
+                      {referenceMeta[channel.classification]?.label ?? channel.classification} · confiança {channel.confidence}
+                      {channel.subscriber_count !== null ? ` · ${formatNumber(channel.subscriber_count)} inscritos` : ''}
+                    </p>
+                    {channel.relation_summary ? (
+                      <p className="mt-0.5 line-clamp-2 text-[10px] leading-relaxed text-faint">{channel.relation_summary}</p>
+                    ) : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="mt-4 flex justify-end">
+        <Button
+          size="sm"
+          className="text-[11px] font-semibold tracking-wide"
+          onClick={() => void onSend(recommendation)}
+          loading={sending}
+          disabled={sending}
+        >
+          {!sending ? <Send className="h-3.5 w-3.5" aria-hidden /> : null}
+          ENVIAR PARA O LABORATÓRIO DE IDEIAS
+        </Button>
+      </div>
+    </article>
+  )
 }
 
 function ChannelCard({ channel }: { channel: RadarChannel }) {
@@ -412,6 +648,7 @@ export function RadarResultView({ run }: { run: ResearchRun }) {
   const [visibleCount, setVisibleCount] = useState(15)
   const [channelsVisible, setChannelsVisible] = useState(10)
   const [sendingVideoId, setSendingVideoId] = useState<string | null>(null)
+  const [sendingRecommendationId, setSendingRecommendationId] = useState<string | null>(null)
 
   const niches = useMemo(
     () => Array.from(new Set(videos.map((video) => video.niche).filter(Boolean))).sort(),
@@ -548,6 +785,31 @@ export function RadarResultView({ run }: { run: ResearchRun }) {
     }
   }
 
+  const handleSendRecommendation = async (recommendation: RadarRecommendation) => {
+    setSendingRecommendationId(recommendation.id)
+    try {
+      const { idea } = await generateIdeaFromRecommendation({
+        research_run_id: run.id,
+        recommendation_id: recommendation.id,
+        channel_id: run.channel_id ?? null,
+      })
+      toast({
+        tone: 'success',
+        title: 'Ideia desenvolvida no Laboratório',
+        description: idea.title,
+      })
+      navigate(`/criar?aba=ideias&idea=${encodeURIComponent(idea.id)}`)
+    } catch (error) {
+      toast({
+        tone: 'error',
+        title: 'Não foi possível enviar a recomendação ao Laboratório',
+        description: getErrorMessage(error),
+      })
+    } finally {
+      setSendingRecommendationId(null)
+    }
+  }
+
   return (
     <div className="animate-fade-up space-y-5">
       <Card className="p-5">
@@ -648,6 +910,63 @@ export function RadarResultView({ run }: { run: ResearchRun }) {
             {result?.criteria.description}
           </p>
         </details>
+      </Card>
+
+      <Card className="border-brand-400/25">
+        <CardHeader>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Sparkles className="h-4 w-4 text-brand-300" aria-hidden />
+              <CardTitle>OPORTUNIDADES RECOMENDADAS PELA IA</CardTitle>
+              {result?.recommendations.length ? (
+                <Badge tone="brand">{result.recommendations.length} ideia(s)</Badge>
+              ) : null}
+              {result?.recommendation_generated_at ? (
+                <span className="text-[11px] text-faint">
+                  geradas em {formatDateTime(result.recommendation_generated_at)}
+                </span>
+              ) : null}
+            </div>
+            <p className="mt-1 text-xs text-muted">
+              O motor cruza o perfil editorial do canal, os canais aprovados, os vídeos reais desta
+              pesquisa e o histórico de ideias para sugerir o que vale a pena produzir agora. As
+              recomendações não substituem os resultados originais abaixo.
+            </p>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {!result || result.recommendation_status === 'not_generated' ? (
+            <Alert tone="info">
+              Esta pesquisa foi salva antes do motor de recomendações. Execute uma nova pesquisa no
+              Radar para gerar oportunidades recomendadas pela IA.
+            </Alert>
+          ) : result.recommendation_status === 'failed' ? (
+            <Alert tone="warning">
+              {result.recommendation_note ??
+                'Não foi possível gerar recomendações nesta execução. Os resultados da pesquisa foram preservados; tente novamente mais tarde.'}
+            </Alert>
+          ) : result.recommendation_status === 'insufficient_data' ||
+            result.recommendations.length === 0 ? (
+            <Alert tone="info">
+              {result.recommendation_note ??
+                'Não há evidências reais suficientes nesta pesquisa para recomendar ideias com segurança. Nenhuma recomendação genérica foi criada.'}
+            </Alert>
+          ) : (
+            <div className="space-y-4">
+              {result.recommendation_note ? (
+                <Alert tone="info">{result.recommendation_note}</Alert>
+              ) : null}
+              {result.recommendations.map((recommendation) => (
+                <RecommendationCard
+                  key={recommendation.id}
+                  recommendation={recommendation}
+                  sending={sendingRecommendationId === recommendation.id}
+                  onSend={(item) => void handleSendRecommendation(item)}
+                />
+              ))}
+            </div>
+          )}
+        </CardContent>
       </Card>
 
       <Card>

@@ -421,6 +421,88 @@ export function IdeasSection() {
                   {idea.title}
                 </h3>
 
+                {analysis?.recommendation ? (
+                  <div className="mt-3.5 rounded-xl border border-brand-400/25 bg-brand-500/[0.06] p-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge tone="brand">Recomendação do Radar</Badge>
+                      {analysis.recommendation.priority ? (
+                        <Badge tone="neutral">
+                          {analysis.recommendation.priority.replaceAll('_', ' ')}
+                        </Badge>
+                      ) : null}
+                      {analysis.recommendation.estimated_potential?.confidence ? (
+                        <Badge tone="neutral">
+                          Confiança {analysis.recommendation.estimated_potential.confidence}
+                        </Badge>
+                      ) : null}
+                    </div>
+                    <p className="mt-2 text-[11px] leading-relaxed text-muted">
+                      <span className="font-medium text-ink-soft">Título sugerido na recomendação:</span>{' '}
+                      {analysis.recommendation.suggested_title}
+                    </p>
+                    {analysis.recommendation.idea ? (
+                      <p className="mt-1 text-xs leading-relaxed text-ink-soft">
+                        <span className="font-medium">Ideia recomendada:</span> {analysis.recommendation.idea}
+                      </p>
+                    ) : null}
+                    {analysis.recommendation.why_it_can_work ? (
+                      <p className="mt-1 text-xs leading-relaxed text-muted">
+                        <span className="font-medium text-ink-soft">Por que podia funcionar:</span>{' '}
+                        {analysis.recommendation.why_it_can_work}
+                      </p>
+                    ) : null}
+                    {analysis.recommendation.differential ? (
+                      <p className="mt-1 text-xs leading-relaxed text-muted">
+                        <span className="font-medium text-ink-soft">Diferencial editorial:</span>{' '}
+                        {analysis.recommendation.differential}
+                      </p>
+                    ) : null}
+                    {analysis.recommendation.opportunity_signals.length > 0 ? (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {analysis.recommendation.opportunity_signals.slice(0, 5).map((signal, index) => (
+                          <span
+                            key={`${signal}-${index}`}
+                            className="rounded-lg border border-line bg-abyss-900/50 px-2 py-0.5 text-[11px] text-ink-soft"
+                          >
+                            {signal}
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+                    {analysis.recommendation.references.channels.length > 0 ||
+                    analysis.recommendation.references.videos.length > 0 ? (
+                      <div className="mt-2 space-y-1 text-[11px] leading-relaxed">
+                        {analysis.recommendation.references.videos.slice(0, 4).map((videoRef) => (
+                          <p key={videoRef.video_id} className="truncate">
+                            <span className="text-faint">Vídeo ref.:</span>{' '}
+                            <a
+                              href={videoRef.url || `https://www.youtube.com/watch?v=${videoRef.video_id}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-brand-300 hover:text-brand-200"
+                            >
+                              {videoRef.title}
+                            </a>
+                          </p>
+                        ))}
+                        {analysis.recommendation.references.channels.slice(0, 4).map((channelRef) => (
+                          <p key={channelRef.channel_id} className="truncate">
+                            <span className="text-faint">Canal ref.:</span>{' '}
+                            <a
+                              href={channelRef.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-brand-300 hover:text-brand-200"
+                            >
+                              {channelRef.title}
+                            </a>
+                          </p>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
                 {analysis?.reference ? (
                   <div className="mt-3.5 flex gap-3 rounded-xl border border-line bg-abyss-900/40 p-3">
                     {analysis.reference.thumbnail_url ? (

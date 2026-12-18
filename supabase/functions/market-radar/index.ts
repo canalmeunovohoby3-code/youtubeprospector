@@ -258,6 +258,8 @@ Deno.serve(async (req) => {
     const directCompetitors = channels.filter((channel) => channel.classification === 'direct_competitor')
     const formatReferences = channels.filter((channel) => channel.classification === 'format_reference')
     const adjacentChannels = channels.filter((channel) => channel.classification === 'adjacent')
+    const recommendations = youtube.recommendations
+    const recommendationStatus = youtube.recommendation_status
     const resultPayload = {
       query,
       kind,
@@ -277,6 +279,12 @@ Deno.serve(async (req) => {
       cache: youtube.cache,
       profile_generated_at: youtube.profile_generated_at,
       filters_applied: youtube.filters_applied,
+      recommendations,
+      recommendation_status: recommendationStatus,
+      recommendation_note: youtube.recommendation_note,
+      recommendation_generated_at: youtube.recommendation_generated_at,
+      recommendation_history_used: youtube.recommendation_history_used,
+      recommendation_model: youtube.recommendation_model,
       sources_summary: {
         youtube_videos: videos.length,
         youtube_channels: channels.length,
@@ -294,6 +302,9 @@ Deno.serve(async (req) => {
         period_days: periodDays,
         channel_size: channelSize,
         cache_used: youtube.cache.used,
+        recommendations_count: recommendations.length,
+        recommendation_status: recommendationStatus,
+        recommendation_model: youtube.recommendation_model,
       },
     }
 
@@ -348,6 +359,8 @@ Deno.serve(async (req) => {
         auto_profile: Boolean(profile),
         cache_used: youtube.cache.used,
         exclusions: youtube.exclusions,
+        recommendations: recommendations.length,
+        recommendation_status: recommendationStatus,
       },
     })
 

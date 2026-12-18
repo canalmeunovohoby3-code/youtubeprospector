@@ -147,6 +147,86 @@ export type RadarAnalysis = {
   next_data_to_collect: string[]
 }
 
+export type RadarRecommendationPriority =
+  | 'alta_prioridade'
+  | 'boa_oportunidade'
+  | 'oportunidade_experimental'
+
+export type RadarRecommendationScoreLevel = 'alta' | 'media' | 'baixa'
+
+export type RadarRecommendationOpportunityType =
+  | 'tema_validado'
+  | 'fora_da_curva'
+  | 'tendencia_emergente'
+  | 'lacuna_de_conteudo'
+  | 'novo_angulo'
+  | 'oportunidade_de_formato'
+  | 'adaptacao'
+
+export type RadarRecommendationChannelRef = {
+  channel_id: string
+  title: string
+  url: string
+  thumbnail_url: string | null
+  classification: string
+  confidence: string
+  relation_summary: string
+  subscriber_count: number | null
+  video_count: number | null
+}
+
+export type RadarRecommendationVideoRef = {
+  video_id: string
+  title: string
+  url: string
+  thumbnail_url: string | null
+  channel_id: string
+  channel_title: string
+  subscriber_count: number | null
+  view_count: number | null
+  published_at: string | null
+  relevance: string
+  performance_level: string
+  outlier: boolean
+  reference_type: string
+  strengths: string[]
+  attention_reason: string
+}
+
+export type RadarRecommendation = {
+  id: string
+  idea: string
+  suggested_title: string
+  why_it_can_work: string
+  opportunity_type: RadarRecommendationOpportunityType
+  opportunity_signals: string[]
+  channel_fit: string
+  differential: string
+  estimated_potential: {
+    level: 'alto' | 'medio' | 'experimental'
+    justification: string
+    confidence: RadarRecommendationScoreLevel
+  }
+  scores: {
+    editorial_relevance: RadarRecommendationScoreLevel
+    audience_interest: RadarRecommendationScoreLevel
+    differentiation: RadarRecommendationScoreLevel
+    production_viability: RadarRecommendationScoreLevel
+    analysis_confidence: RadarRecommendationScoreLevel
+  }
+  priority: RadarRecommendationPriority
+  references: {
+    channels: RadarRecommendationChannelRef[]
+    videos: RadarRecommendationVideoRef[]
+  }
+}
+
+export type RadarRecommendationStatus =
+  | 'ok'
+  | 'insufficient_data'
+  | 'failed'
+  | 'not_generated'
+
 export type RadarResult = {
   query: string
   kind: string
@@ -172,6 +252,12 @@ export type RadarResult = {
     channel_size: string | null
     query_override: string | null
   }
+  recommendations: RadarRecommendation[]
+  recommendation_status: RadarRecommendationStatus
+  recommendation_note: string | null
+  recommendation_generated_at: string | null
+  recommendation_history_used: number
+  recommendation_model: string | null
   web_sources: RadarWebSource[]
   analysis: RadarAnalysis | null
   warnings: string[]
@@ -441,6 +527,114 @@ function parseAnalysis(value: unknown): RadarAnalysis | null {
   }
 }
 
+function recommendationScoreLevel(value: unknown): RadarRecommendationScoreLevel {
+  return value === 'alta' || value === 'media' ? value : 'baixa'
+}
+
+function recommendationPriority(value: unknown): RadarRecommendationPriority {
+  return value === 'alta_prioridade' || value === 'oportunidade_experimental'
+    ? value
+    : 'boa_oportunidade'
+}
+
+function recommendationOpportunityType(value: unknown): RadarRecommendationOpportunityType {
+  return value === 'tema_validado' ||
+    value === 'fora_da_curva' ||
+    value === 'tendencia_emergente' ||
+    value === 'lacuna_de_conteudo' ||
+    value === 'novo_angulo' ||
+    value === 'oportunidade_de_formato' ||
+    value === 'adaptacao'
+    ? value
+    : 'novo_angulo'
+}
+
+function parseRecommendationChannelRef(value: unknown): RadarRecommendationChannelRef | null {
+  if (!isObject(value)) return null
+  const channelId = asString(value.channel_id)
+  const title = asString(value.title)
+  if (!channelId || !title) return null
+  return {
+    channel_id: channelId,
+    title,
+    url: asString(value.url, `https://www.youtube.com/channel/${channelId}`),
+    thumbnail_url: typeof value.thumbnail_url === 'string' ? value.thumbnail_url : null,
+    classification: asString(value.classification),
+    confidence: asString(value.confidence),
+    relation_summary: asString(value.relation_summary),
+    subscriber_count: asNumber(value.subscriber_count),
+    video_count: asNumber(value.video_count),
+  }
+}
+
+function parseRecommendationVideoRef(value: unknown): RadarRecommendationVideoRef | null {
+  if (!isObject(value)) return null
+  const videoId = asString(value.video_id)
+  const title = asString(value.title)
+  if (!videoId || !title) return null
+  return {
+    video_id: videoId,
+    title,
+    url: asString(value.url, `https://www.youtube.com/watch?v=${videoId}`),
+    thumbnail_url: typeof value.thumbnail_url === 'string' ? value.thumbnail_url : null,
+    channel_id: asString(value.channel_id),
+    channel_title: asString(value.channel_title, 'Canal'),
+    subscriber_count: asNumber(value.subscriber_count),
+    view_count: asNumber(value.view_count),
+    published_at: typeof value.published_at === 'string' ? value.published_at : null,
+    relevance: asString(value.relevance),
+    performance_level: asString(value.performance_level),
+    outlier: asBoolean(value.outlier),
+    reference_type: asString(value.reference_type),
+    strengths: asStringArray(value.strengths, 6),
+    attention_reason: asString(value.attention_reason),
+  }
+}
+
+function parseRecommendation(value: unknown, index: number): RadarRecommendation | null {
+  if (!isObject(value)) return null
+  const suggestedTitle = asString(value.suggested_title).trim()
+  const idea = asString(value.idea).trim()
+  if (!suggestedTitle || !idea) return null
+  const scoresRaw = isObject(value.scores) ? value.scores : {}
+  const potentialRaw = isObject(value.estimated_potential) ? value.estimated_potential : {}
+  const referencesRaw = isObject(value.references) ? value.references : {}
+  return {
+    id: asString(value.id).trim() || `recommendation-${index + 1}`,
+    idea,
+    suggested_title: suggestedTitle,
+    why_it_can_work: asString(value.why_it_can_work).trim(),
+    opportunity_type: recommendationOpportunityType(value.opportunity_type),
+    opportunity_signals: asStringArray(value.opportunity_signals, 6),
+    channel_fit: asString(value.channel_fit).trim(),
+    differential: asString(value.differential).trim(),
+    estimated_potential: {
+      level:
+        potentialRaw.level === 'alto' || potentialRaw.level === 'medio'
+          ? potentialRaw.level
+          : 'experimental',
+      justification: asString(potentialRaw.justification).trim(),
+      confidence: recommendationScoreLevel(potentialRaw.confidence),
+    },
+    scores: {
+      editorial_relevance: recommendationScoreLevel(scoresRaw.editorial_relevance),
+      audience_interest: recommendationScoreLevel(scoresRaw.audience_interest),
+      differentiation: recommendationScoreLevel(scoresRaw.differentiation),
+      production_viability: recommendationScoreLevel(scoresRaw.production_viability),
+      analysis_confidence: recommendationScoreLevel(scoresRaw.analysis_confidence),
+    },
+    priority: recommendationPriority(value.priority),
+    references: {
+      channels: objectArray(referencesRaw.channels)
+        .map(parseRecommendationChannelRef)
+        .filter((item): item is RadarRecommendationChannelRef => item !== null),
+      videos: objectArray(referencesRaw.videos)
+        .map(parseRecommendationVideoRef)
+        .filter((item): item is RadarRecommendationVideoRef => item !== null),
+    },
+  }
+}
+
 export function parseRadarResult(value: Json | null): RadarResult | null {
   if (!isObject(value)) return null
   const videos = Array.isArray(value.videos)
@@ -466,6 +660,20 @@ export function parseRadarResult(value: Json | null): RadarResult | null {
   }
   const cacheRaw = isObject(value.cache) ? value.cache : {}
   const filtersRaw = isObject(value.filters_applied) ? value.filters_applied : {}
+  const recommendations = objectArray(value.recommendations)
+    .map(parseRecommendation)
+    .filter((item): item is RadarRecommendation => item !== null)
+  const rawRecommendationStatus = asString(value.recommendation_status)
+  const recommendationStatus: RadarRecommendationStatus =
+    rawRecommendationStatus === 'ok' ||
+    rawRecommendationStatus === 'insufficient_data' ||
+    rawRecommendationStatus === 'failed'
+      ? rawRecommendationStatus
+      : value.recommendations !== undefined
+        ? recommendations.length > 0
+          ? 'ok'
+          : 'insufficient_data'
+        : 'not_generated'
   return {
     query: asString(value.query),
     kind: asString(value.kind),
@@ -493,6 +701,17 @@ export function parseRadarResult(value: Json | null): RadarResult | null {
       channel_size: typeof filtersRaw.channel_size === 'string' ? filtersRaw.channel_size : null,
       query_override: typeof filtersRaw.query_override === 'string' ? filtersRaw.query_override : null,
     },
+    recommendations,
+    recommendation_status: recommendationStatus,
+    recommendation_note:
+      typeof value.recommendation_note === 'string' ? value.recommendation_note : null,
+    recommendation_generated_at:
+      typeof value.recommendation_generated_at === 'string'
+        ? value.recommendation_generated_at
+        : null,
+    recommendation_history_used: asNumber(value.recommendation_history_used) ?? 0,
+    recommendation_model:
+      typeof value.recommendation_model === 'string' ? value.recommendation_model : null,
     web_sources: webSources,
     analysis: parseAnalysis(value.analysis),
     warnings: asStringArray(value.warnings, 20),

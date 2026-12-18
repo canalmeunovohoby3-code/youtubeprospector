@@ -128,6 +128,108 @@ function normalizeReferenceAnalysis(raw: unknown) {
   }
 }
 
+async function resolveTargetChannelId(
+  client: SupabaseClient,
+  requestedChannelIdRaw: string,
+  runChannelId: string,
+): Promise<string> {
+  // A ideia respeita a identidade do canal PRÓPRIO do usuário; o channel_id do Radar pode ser concorrente/referência.
+  let requestedChannel: { id: string; is_owned: boolean } | null = null
+  if (requestedChannelIdRaw) {
+    const { data: requested } = await client
+      .from('channels')
+      .select('id,is_owned')
+      .eq('id', requestedChannelIdRaw)
+      .maybeSingle()
+    if (requested?.id) {
+      requestedChannel = {
+        id: requested.id as string,
+        is_owned: requested.is_owned === true,
+      }
+    }
+  }
+  let resolvedChannelId = requestedChannel?.is_owned ? requestedChannel.id : ''
+  if (!resolvedChannelId) {
+    const { data: ownedChannel } = await client
+      .from('channels')
+      .select('id')
+      .eq('is_owned', true)
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle()
+    if (ownedChannel?.id) resolvedChannelId = ownedChannel.id as string
+  }
+  if (!resolvedChannelId && requestedChannel) resolvedChannelId = requestedChannel.id
+  if (!resolvedChannelId && runChannelId) resolvedChannelId = runChannelId
+  if (!resolvedChannelId) {
+    const { data: anyChannel } = await client
+      .from('channels')
+      .select('id')
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle()
+    if (anyChannel?.id) resolvedChannelId = anyChannel.id as string
+  }
+  return resolvedChannelId
+}
+
+function recommendationSnapshot(value: Record<string, unknown>): Record<string, unknown> {
+  return {
+    idea: cleanText(value.idea, 1400),
+    suggested_title: cleanText(value.suggested_title, 220),
+    why_it_can_work: cleanText(value.why_it_can_work, 1200),
+    opportunity_type: cleanText(value.opportunity_type, 60),
+    opportunity_signals: cleanStringList(value.opportunity_signals, 6, 220),
+    channel_fit: cleanText(value.channel_fit, 1000),
+    differential: cleanText(value.differential, 1000),
+    estimated_potential: isObject(value.estimated_potential)
+      ? {
+          level: cleanText(value.estimated_potential.level, 30),
+          justification: cleanText(value.estimated_potential.justification, 1000),
+          confidence: cleanText(value.estimated_potential.confidence, 20),
+        }
+      : null,
+    scores: isObject(value.scores) ? value.scores : null,
+    priority: cleanText(value.priority, 40),
+    references: isObject(value.references)
+      ? {
+          channels: Array.isArray(value.references.channels)
+            ? (value.references.channels as unknown[]).filter(isObject).map((channel) => ({
+                channel_id: cleanText(channel.channel_id, 80),
+                title: cleanText(channel.title, 240),
+                url: cleanText(channel.url, 500),
+                thumbnail_url: cleanText(channel.thumbnail_url, 500) || null,
+                classification: cleanText(channel.classification, 40),
+                confidence: cleanText(channel.confidence, 20),
+                relation_summary: cleanText(channel.relation_summary, 600),
+                subscriber_count: cleanNumber(channel.subscriber_count),
+                video_count: cleanNumber(channel.video_count),
+              }))
+            : [],
+          videos: Array.isArray(value.references.videos)
+            ? (value.references.videos as unknown[]).filter(isObject).map((video) => ({
+                video_id: cleanText(video.video_id, 80),
+                title: cleanText(video.title, 300),
+                url: cleanText(video.url, 500),
+                thumbnail_url: cleanText(video.thumbnail_url, 500) || null,
+                channel_id: cleanText(video.channel_id, 80),
+                channel_title: cleanText(video.channel_title, 200),
+                subscriber_count: cleanNumber(video.subscriber_count),
+                view_count: cleanNumber(video.view_count),
+                published_at: cleanText(video.published_at, 60) || null,
+                relevance: cleanText(video.relevance, 20),
+                performance_level: cleanText(video.performance_level, 40),
+                outlier: video.outlier === true,
+                reference_type: cleanText(video.reference_type, 40),
+                strengths: cleanStringList(video.strengths, 6, 200),
+                attention_reason: cleanText(video.attention_reason, 500),
+              }))
+            : [],
+        }
+      : { channels: [], videos: [] },
+  }
+}
+
 Deno.serve(async (req) => {
   const preflight = handleOptions(req)
   if (preflight) return preflight
@@ -354,47 +456,11 @@ Seja conciso (no máximo 2 frases por campo textual).`
         attention_reason: cleanText(rawVideo.attention_reason, 500) || null,
       }
 
-      // A ideia deve respeitar a identidade do canal PRÓPRIO do usuário.
-      // O channel_id recebido pode apontar para um canal de referência/concorrente usado no Radar.
-      const requestedChannelId = cleanText(body.channel_id, 80)
-      let requestedChannel: { id: string; is_owned: boolean } | null = null
-      if (requestedChannelId) {
-        const { data: requested } = await auth.client
-          .from('channels')
-          .select('id,is_owned')
-          .eq('id', requestedChannelId)
-          .maybeSingle()
-        if (requested?.id) {
-          requestedChannel = {
-            id: requested.id as string,
-            is_owned: requested.is_owned === true,
-          }
-        }
-      }
-      const runChannelId =
-        typeof researchRun.channel_id === 'string' ? researchRun.channel_id : ''
-      let resolvedChannelId = requestedChannel?.is_owned ? requestedChannel.id : ''
-      if (!resolvedChannelId) {
-        const { data: ownedChannel } = await auth.client
-          .from('channels')
-          .select('id')
-          .eq('is_owned', true)
-          .order('created_at', { ascending: true })
-          .limit(1)
-          .maybeSingle()
-        if (ownedChannel?.id) resolvedChannelId = ownedChannel.id as string
-      }
-      if (!resolvedChannelId && requestedChannel) resolvedChannelId = requestedChannel.id
-      if (!resolvedChannelId && runChannelId) resolvedChannelId = runChannelId
-      if (!resolvedChannelId) {
-        const { data: anyChannel } = await auth.client
-          .from('channels')
-          .select('id')
-          .order('created_at', { ascending: true })
-          .limit(1)
-          .maybeSingle()
-        if (anyChannel?.id) resolvedChannelId = anyChannel.id as string
-      }
+      const resolvedChannelId = await resolveTargetChannelId(
+        auth.client,
+        cleanText(body.channel_id, 80),
+        typeof researchRun.channel_id === 'string' ? researchRun.channel_id : '',
+      )
       const channel = resolvedChannelId
         ? await loadChannelContext(auth.client, resolvedChannelId)
         : null
@@ -597,6 +663,266 @@ Seja objetivo: textos curtos, exceto development_summary que pode ter até 4 fra
       return jsonResponse({ idea: inserted, model: result.model })
     }
 
+    if (action === 'from_recommendation') {
+      const researchRunId = cleanText(body.research_run_id, 80)
+      const recommendationId = cleanText(body.recommendation_id, 80)
+      if (!researchRunId || !recommendationId) {
+        throw new HttpError('Informe research_run_id e recommendation_id da recomendação.', 400)
+      }
+      const { data: researchRun, error: runError } = await auth.client
+        .from('research_runs')
+        .select('id,kind,query,result,channel_id,created_at')
+        .eq('id', researchRunId)
+        .maybeSingle()
+      if (runError) throw new HttpError('Não foi possível carregar a pesquisa de origem.', 500)
+      if (!researchRun) throw new HttpError('Pesquisa de origem não encontrada.', 404)
+      const runResult = isObject(researchRun.result) ? researchRun.result : {}
+      const rawRecommendations = Array.isArray(runResult.recommendations)
+        ? runResult.recommendations
+        : []
+      const rawRecommendation = rawRecommendations.find(
+        (item: unknown) => isObject(item) && cleanText(item.id, 80) === recommendationId,
+      )
+      if (!isObject(rawRecommendation)) {
+        throw new HttpError('Recomendação não encontrada nos resultados desta pesquisa.', 404)
+      }
+      const recommendation = recommendationSnapshot(rawRecommendation)
+      const recommendedIdea = cleanText(recommendation.idea, 1400)
+      const recommendedTitle = cleanText(recommendation.suggested_title, 220)
+      if (!recommendedIdea && !recommendedTitle) {
+        throw new HttpError('A recomendação não possui conteúdo suficiente para gerar uma ideia.', 400)
+      }
+      const references = isObject(recommendation.references)
+        ? (recommendation.references as { channels?: unknown[]; videos?: unknown[] })
+        : {}
+      const referenceVideos = Array.isArray(references.videos)
+        ? references.videos.filter(isObject)
+        : []
+      const firstVideoReference = referenceVideos[0] ?? null
+      const reference = firstVideoReference
+        ? {
+            research_run_id: researchRunId,
+            research_kind: cleanText(researchRun.kind, 60),
+            research_query: cleanText(researchRun.query, 200),
+            video_id: cleanText(firstVideoReference.video_id, 80),
+            title: cleanText(firstVideoReference.title, 300),
+            url:
+              cleanText(firstVideoReference.url, 500) ||
+              `https://www.youtube.com/watch?v=${cleanText(firstVideoReference.video_id, 80)}`,
+            thumbnail_url: cleanText(firstVideoReference.thumbnail_url, 500) || null,
+            channel_id: cleanText(firstVideoReference.channel_id, 80) || null,
+            channel_title: cleanText(firstVideoReference.channel_title, 200) || 'Canal de referência',
+            subscriber_count: cleanNumber(firstVideoReference.subscriber_count),
+            view_count: cleanNumber(firstVideoReference.view_count),
+            published_at: cleanText(firstVideoReference.published_at, 60) || null,
+            outlier: firstVideoReference.outlier === true,
+            niche: '',
+            subniche: '',
+            strengths: cleanStringList(firstVideoReference.strengths, 6, 200),
+            attention_reason: cleanText(firstVideoReference.attention_reason, 500) || null,
+            views_per_subscriber: null,
+            performance_vs_channel_sample: null,
+            reference_type: cleanText(firstVideoReference.reference_type, 40) || null,
+          }
+        : null
+
+      const resolvedChannelId = await resolveTargetChannelId(
+        auth.client,
+        cleanText(body.channel_id, 80),
+        typeof researchRun.channel_id === 'string' ? researchRun.channel_id : '',
+      )
+      const channel = resolvedChannelId
+        ? await loadChannelContext(auth.client, resolvedChannelId)
+        : null
+      const existingIdeas = await recentIdeasContext(auth.client, resolvedChannelId || null, 8)
+      const existingTitleKeys = new Set(existingIdeas.map((idea) => normalizeTitleKey(idea.title)))
+
+      const systemPrompt = `${buildSystemPrompt(getAgent('idea-generator'), 'json')}
+
+Você está no Laboratório de Ideias do YouTube Prospector e recebeu uma RECOMENDAÇÃO do motor de oportunidades do Radar de Mercado.
+Sua função é transformar essa recomendação em uma ideia original completa e suficientemente desenvolvida para produção, preservando a origem estratégica e as referências reais.
+
+REGRAS OBRIGATÓRIAS:
+- Desenvolva a recomendação recebida (assunto, promessa e diferencial), mantendo fidelidade ao conceito proposto e à identidade do canal.
+- As referências de mercado servem apenas como inspiração: NÃO copie título, roteiro, personagens, thumbnail, desenvolvimento narrativo específico nem estrutura criativa particular dos vídeos de referência.
+- Respeite rigorosamente a identidade editorial central do canal em channel (channel_profile, identity_declared, identity_observed, identity_inferred, editorial_identity, editorial_pillars, narrative_visual_characteristics, audience, tone, pillars, notes, description). Quando houver identidade declarada e amostra pequena de vídeos, priorize a identidade declarada.
+- Preserve personagem recorrente, estilo visual e universo editorial identificados, quando existirem.
+- Não invente métricas, canais, vídeos ou fontes; baseie evidências apenas no contexto.
+- Não repita títulos, premissas ou ângulos de existing_ideas; proponha uma proposta original e diferente.
+- Se a recomendação for uma hipótese (baixa confiança), mantenha linguagem de hipótese e registre riscos.
+- Retorne exclusivamente JSON com:
+{
+  "title": "título provisório original",
+  "premise": "premissa da história",
+  "hook": "gancho de abertura",
+  "angle": "ângulo ou abordagem diferenciada",
+  "development_summary": "resumo do desenvolvimento da ideia em até 4 frases",
+  "differentiation": "diferencial da ideia",
+  "curiosity_retention": "potencial de curiosidade e retenção",
+  "strengths": ["ponto forte"],
+  "production_challenges": ["possível dificuldade de produção"],
+  "potential_score": 70,
+  "score_justification": "justificativa objetiva da nota",
+  "audience": "público-alvo específico",
+  "interest": "por que o público se interessaria",
+  "rationale": "por que é promissora, citando evidências reais",
+  "suggested_titles": ["título alternativo original"],
+  "approaches": ["abordagem de produção"],
+  "evidence": ["evidência real do contexto"],
+  "grounded_in": ["ids reais usados como base"],
+  "risks": ["risco ou lacuna"]
+}`
+
+      const recommendationContext = {
+        channel,
+        recommendation,
+        source_research: {
+          id: researchRunId,
+          kind: researchRun.kind,
+          query: researchRun.query,
+          created_at: researchRun.created_at,
+          recommendation_generated_at: runResult.recommendation_generated_at ?? null,
+        },
+        existing_ideas: existingIdeas,
+      }
+
+      let parsed: Record<string, unknown> | null = null
+      let result: Awaited<ReturnType<typeof deepseekChat>> | null = null
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const retryNote =
+          attempt > 0
+            ? '\nATENÇÃO: a tentativa anterior repetiu o título de uma ideia existente. Gere um título e uma proposta realmente novos.'
+            : ''
+        const attemptResult = await deepseekChat({
+          messages: [
+            { role: 'system', content: `${systemPrompt}${retryNote}` },
+            {
+              role: 'user',
+              content: `Contexto real (canal, recomendação do Radar, referências e histórico):\n${JSON.stringify(recommendationContext, null, 2)}`,
+            },
+          ],
+          responseFormat: 'json',
+          temperature: 0.65,
+          maxTokens: 4200,
+        })
+        let attemptParsed: Record<string, unknown>
+        try {
+          attemptParsed = parseModelJsonObject(attemptResult.content)
+        } catch {
+          throw new HttpError(
+            `A resposta do DeepSeek não pôde ser interpretada como JSON válido (finish_reason=${attemptResult.finishReason ?? 'desconhecido'}, caracteres=${attemptResult.content.length}).`,
+            502,
+          )
+        }
+        const attemptTitle = cleanText(attemptParsed.title, 220) || recommendedTitle
+        if (attemptTitle && !existingTitleKeys.has(normalizeTitleKey(attemptTitle))) {
+          parsed = attemptParsed
+          result = attemptResult
+          break
+        }
+      }
+      if (!parsed || !result) {
+        throw new HttpError(
+          'A IA não gerou um título diferente das ideias existentes. Tente novamente.',
+          502,
+        )
+      }
+
+      const ideaTitle = cleanText(parsed.title, 220) || recommendedTitle
+      const premise = cleanText(parsed.premise, 1200) || recommendedIdea
+      const analysis = normalizeAnalysis(parsed)
+      const potential = normalizePotentialScore(parsed.potential_score)
+      const rationale =
+        cleanText(parsed.rationale, 1500) ||
+        analysis.score_justification ||
+        cleanText(recommendation.why_it_can_work, 1200) ||
+        `Ideia original desenvolvida a partir de recomendação do Radar para "${recommendedTitle}".`
+      const hook = cleanText(parsed.hook, 800) || premise || null
+      const angle =
+        cleanText(parsed.angle, 1200) ||
+        analysis.differentiation ||
+        cleanText(recommendation.differential, 1000) ||
+        null
+      const nowIso = new Date().toISOString()
+
+      const { data: inserted, error: insertError } = await auth.client
+        .from('content_ideas')
+        .insert({
+          user_id: auth.user.id,
+          channel_id: resolvedChannelId || null,
+          research_run_id: researchRunId,
+          title: ideaTitle,
+          hook,
+          angle,
+          rationale,
+          opportunity_score: potential,
+          status: 'backlog',
+          source: 'ai_research',
+          is_favorite: false,
+          analysis: {
+            ...analysis,
+            potential_score: potential,
+            generated_at: nowIso,
+            model: result.model,
+            origin: 'radar_recommendation',
+            recommendation: {
+              ...recommendation,
+              recommendation_id: recommendationId,
+              research_run_id: researchRunId,
+              generated_at: cleanText(runResult.recommendation_generated_at, 60) || null,
+            },
+            reference,
+            reference_analysis: null,
+            identity_used: channel
+              ? {
+                  title: channel.title,
+                  niche: channel.niche,
+                  editorial_identity:
+                    typeof channel.channel_profile?.editorial_identity === 'string'
+                      ? channel.channel_profile.editorial_identity
+                      : null,
+                  narrative_visual_characteristics:
+                    channel.channel_profile?.narrative_visual_characteristics ?? [],
+                  audience: channel.audience,
+                  tone: channel.tone,
+                  pillars: channel.pillars,
+                }
+              : null,
+            context_summary: {
+              topic: recommendedTitle || recommendedIdea.slice(0, 160),
+              research_ids: [researchRunId],
+              research_run_id: researchRunId,
+              recommendation_id: recommendationId,
+              origin: 'radar_recommendation',
+              channel_id: resolvedChannelId || null,
+              channel_profile_used: Boolean(channel?.channel_profile),
+            },
+          },
+        })
+        .select('*')
+        .single()
+      if (insertError || !inserted) {
+        throw new HttpError('Não foi possível salvar a ideia gerada a partir da recomendação.', 500)
+      }
+
+      await logOperation(auth.client, {
+        userId: auth.user.id,
+        action: 'idea.generated_from_recommendation',
+        entityType: 'content_idea',
+        entityId: inserted.id as string,
+        status: 'success',
+        detail: {
+          research_run_id: researchRunId,
+          recommendation_id: recommendationId,
+          channel_id: resolvedChannelId || null,
+          model: result.model,
+          channel_profile_used: Boolean(channel?.channel_profile),
+        },
+      })
+
+      return jsonResponse({ idea: inserted, model: result.model })
+    }
+
     if (action === 'analyze') {
       const ideaId = typeof body.idea_id === 'string' ? body.idea_id.trim() : ''
       if (!ideaId) throw new HttpError('Informe o idea_id.', 400)
@@ -734,7 +1060,7 @@ Retorne exclusivamente JSON com:
       return jsonResponse({ idea: updated, model: result.model })
     }
 
-    throw new HttpError('Ação inválida. Use "generate", "from_reference" ou "analyze".', 400)
+    throw new HttpError('Ação inválida. Use "generate", "from_reference", "from_recommendation" ou "analyze".', 400)
   } catch (error) {
     if (error instanceof HttpError) {
       return errorResponse(error.message, error.status, error.details)

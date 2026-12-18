@@ -31,6 +31,11 @@ import {
   type RadarKind,
   type RadarVideo,
 } from './marketRadar.ts'
+import {
+  generateOpportunityRecommendations,
+  type RadarRecommendation,
+  type RecommendationStatus,
+} from './recommendationEngine.ts'
 import { parseModelJsonObject } from './studioHelpers.ts'
 import { youtubeApi } from './youtube.ts'
 
@@ -175,6 +180,12 @@ export type RadarEngineResult = {
   }
   profile_generated_at: string | null
   filters_applied: Record<string, unknown>
+  recommendations: RadarRecommendation[]
+  recommendation_status: RecommendationStatus
+  recommendation_note: string | null
+  recommendation_generated_at: string | null
+  recommendation_history_used: number
+  recommendation_model: string | null
   model: string | null
   usage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | null
 }
@@ -1603,6 +1614,32 @@ export async function runRadarEngine(options: RadarEngineOptions): Promise<Radar
     }
   })
 
+  // Motor de oportunidades: recomenda ideias de vídeos com base nos resultados reais da pesquisa.
+  let recommendationResult
+  try {
+    recommendationResult = await generateOpportunityRecommendations({
+      client: options.client,
+      channelId: options.channelId,
+      profile: options.profile,
+      channelContext: options.channelContext,
+      channels: channelsOutput,
+      videos: publicVideos,
+      analysis,
+    })
+  } catch (error) {
+    recommendationResult = {
+      recommendations: [] as RadarRecommendation[],
+      status: 'failed' as RecommendationStatus,
+      note: `Não foi possível gerar recomendações agora (${sanitizeErrorMessage(error).slice(0, 140)}). Os resultados da pesquisa foram preservados.`,
+      history_used: 0,
+      model: null,
+      generated_at: null,
+    }
+  }
+  if (recommendationResult.status === 'failed' && recommendationResult.note) {
+    warnings.push(recommendationResult.note)
+  }
+
   return {
     channels: channelsOutput,
     videos: publicVideos,
@@ -1638,6 +1675,12 @@ export async function runRadarEngine(options: RadarEngineOptions): Promise<Radar
       query_override: options.overrideQuery || null,
       query_plan: plan,
     },
+    recommendations: recommendationResult.recommendations,
+    recommendation_status: recommendationResult.status,
+    recommendation_note: recommendationResult.note,
+    recommendation_generated_at: recommendationResult.generated_at,
+    recommendation_history_used: recommendationResult.history_used,
+    recommendation_model: recommendationResult.model,
     model,
     usage,
   }

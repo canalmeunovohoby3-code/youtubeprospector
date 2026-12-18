@@ -30,6 +30,52 @@ export type IdeaReferenceAnalysisView = {
   market_opportunity: string
 }
 
+export type IdeaRecommendationChannelRefView = {
+  channel_id: string
+  title: string
+  url: string
+  thumbnail_url: string | null
+  classification: string
+  confidence: string
+  relation_summary: string
+  subscriber_count: number | null
+}
+
+export type IdeaRecommendationVideoRefView = {
+  video_id: string
+  title: string
+  url: string
+  thumbnail_url: string | null
+  channel_title: string
+  view_count: number | null
+  subscriber_count: number | null
+  relevance: string
+  performance_level: string
+}
+
+export type IdeaRecommendationView = {
+  recommendation_id: string
+  research_run_id: string
+  idea: string
+  suggested_title: string
+  why_it_can_work: string
+  opportunity_type: string
+  opportunity_signals: string[]
+  channel_fit: string
+  differential: string
+  priority: string
+  estimated_potential: {
+    level: string
+    justification: string
+    confidence: string
+  } | null
+  references: {
+    channels: IdeaRecommendationChannelRefView[]
+    videos: IdeaRecommendationVideoRefView[]
+  }
+  generated_at: string | null
+}
+
 export type IdeaAnalysisView = {
   potential_score: number | null
   premise: string
@@ -48,6 +94,8 @@ export type IdeaAnalysisView = {
   risks: string[]
   reference: IdeaReferenceView | null
   reference_analysis: IdeaReferenceAnalysisView | null
+  origin: string | null
+  recommendation: IdeaRecommendationView | null
   channel_profile_used: boolean
   model: string | null
   generated_at: string | null
@@ -112,10 +160,81 @@ function parseReferenceAnalysis(value: unknown): IdeaReferenceAnalysisView | nul
   return Object.values(result).some(Boolean) ? result : null
 }
 
+function parseRecommendationChannels(value: unknown): IdeaRecommendationChannelRefView[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter(isObject)
+    .map((item) => ({
+      channel_id: text(item.channel_id),
+      title: text(item.title),
+      url: text(item.url),
+      thumbnail_url: text(item.thumbnail_url) || null,
+      classification: text(item.classification),
+      confidence: text(item.confidence),
+      relation_summary: text(item.relation_summary),
+      subscriber_count: numberOf(item.subscriber_count),
+    }))
+    .filter((item) => item.channel_id && item.title)
+    .slice(0, 8)
+}
+
+function parseRecommendationVideos(value: unknown): IdeaRecommendationVideoRefView[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter(isObject)
+    .map((item) => ({
+      video_id: text(item.video_id),
+      title: text(item.title),
+      url: text(item.url),
+      thumbnail_url: text(item.thumbnail_url) || null,
+      channel_title: text(item.channel_title) || 'Canal',
+      view_count: numberOf(item.view_count),
+      subscriber_count: numberOf(item.subscriber_count),
+      relevance: text(item.relevance),
+      performance_level: text(item.performance_level),
+    }))
+    .filter((item) => item.video_id && item.title)
+    .slice(0, 10)
+}
+
+function parseRecommendation(value: unknown): IdeaRecommendationView | null {
+  if (!isObject(value)) return null
+  const suggestedTitle = text(value.suggested_title)
+  const idea = text(value.idea)
+  if (!suggestedTitle && !idea) return null
+  const potentialRaw = isObject(value.estimated_potential) ? value.estimated_potential : null
+  const referencesRaw = isObject(value.references) ? value.references : {}
+  return {
+    recommendation_id: text(value.recommendation_id) || text(value.id),
+    research_run_id: text(value.research_run_id),
+    idea,
+    suggested_title: suggestedTitle,
+    why_it_can_work: text(value.why_it_can_work),
+    opportunity_type: text(value.opportunity_type),
+    opportunity_signals: list(value.opportunity_signals, 8),
+    channel_fit: text(value.channel_fit),
+    differential: text(value.differential),
+    priority: text(value.priority),
+    estimated_potential: potentialRaw
+      ? {
+          level: text(potentialRaw.level),
+          justification: text(potentialRaw.justification),
+          confidence: text(potentialRaw.confidence),
+        }
+      : null,
+    references: {
+      channels: parseRecommendationChannels(referencesRaw.channels),
+      videos: parseRecommendationVideos(referencesRaw.videos),
+    },
+    generated_at: text(value.generated_at) || null,
+  }
+}
+
 export function parseIdeaAnalysis(value: Json | null): IdeaAnalysisView | null {
   if (!isObject(value)) return null
   const score = typeof value.potential_score === 'number' ? value.potential_score : null
   const contextSummary = isObject(value.context_summary) ? value.context_summary : {}
+  const recommendation = parseRecommendation(value.recommendation)
   const analysis: IdeaAnalysisView = {
     potential_score: score,
     premise: text(value.premise),
@@ -134,6 +253,8 @@ export function parseIdeaAnalysis(value: Json | null): IdeaAnalysisView | null {
     risks: list(value.risks),
     reference: parseReference(value.reference),
     reference_analysis: parseReferenceAnalysis(value.reference_analysis),
+    origin: text(value.origin) || text(contextSummary.origin) || null,
+    recommendation,
     channel_profile_used: contextSummary.channel_profile_used === true,
     model: text(value.model) || null,
     generated_at: text(value.generated_at) || text(value.analyzed_at) || null,
@@ -150,6 +271,7 @@ export function parseIdeaAnalysis(value: Json | null): IdeaAnalysisView | null {
     analysis.suggested_titles.length > 0 ||
     analysis.approaches.length > 0 ||
     analysis.evidence.length > 0 ||
-    analysis.reference !== null
+    analysis.reference !== null ||
+    analysis.recommendation !== null
   return hasContent ? analysis : null
 }
