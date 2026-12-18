@@ -410,6 +410,12 @@ export function MarketMapView({ run }: { run: ResearchRun }) {
   )
   const segment = result.segment
   const channel = result.channel
+  const topCompetitors = [
+    ...result.channels.filter((item) => item.channel_category === 'direct_competitor'),
+    ...result.channels.filter((item) => item.channel_category === 'format_reference'),
+  ].slice(0, 5)
+  const topOpportunities = result.opportunities.slice(0, 3)
+  const topTopics = result.underexplored_topics.slice(0, 3)
 
   return (
     <div className="animate-fade-up space-y-5">
@@ -495,29 +501,137 @@ export function MarketMapView({ run }: { run: ResearchRun }) {
           </div>
         </div>
 
-        {result.warnings.length > 0 ? (
-          <div className="mt-4 space-y-2">
-            {result.warnings.map((warning, index) => (
-              <Alert key={`${warning}-${index}`} tone="warning">
-                {warning}
-              </Alert>
-            ))}
-          </div>
-        ) : null}
-
-        {run.summary ? (
-          <div className="mt-4 rounded-xl border border-line bg-abyss-900/40 p-4">
-            <p className="text-[10px] font-semibold tracking-[0.14em] text-brand-400 uppercase">
-              Resumo editorial
-            </p>
-            <p className="mt-1.5 text-[13px] leading-relaxed whitespace-pre-wrap text-ink-soft">
-              {run.summary}
-            </p>
-          </div>
+        {run.summary || result.warnings.length > 0 ? (
+          <details className="mt-3 rounded-xl border border-line bg-abyss-900/40">
+            <summary className="cursor-pointer list-none px-3.5 py-2.5 text-xs font-medium text-ink-soft">
+              Ver resumo editorial completo e avisos{result.warnings.length > 0 ? ` (${result.warnings.length})` : ''}
+            </summary>
+            <div className="space-y-2 border-t border-line/70 px-3.5 py-3">
+              {run.summary ? (
+                <p className="text-[13px] leading-relaxed whitespace-pre-wrap text-ink-soft">{run.summary}</p>
+              ) : null}
+              {result.warnings.map((warning, index) => (
+                <Alert key={`${warning}-${index}`} tone="warning">
+                  {warning}
+                </Alert>
+              ))}
+            </div>
+          </details>
         ) : null}
       </Card>
 
-      <Card>
+      <Card className="p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-[10px] font-semibold tracking-[0.14em] text-brand-400 uppercase">Resumo executivo</p>
+            <h2 className="mt-1 font-display text-lg font-semibold tracking-[-0.01em] text-ink">
+              {segment.main_segment}
+            </h2>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge tone={segment.confidence === 'baixa' ? 'warning' : segment.confidence === 'alta' ? 'success' : 'brand'}>
+              Confiança {segment.confidence}
+            </Badge>
+            <Badge tone="neutral">{result.channels.length} canal(is)</Badge>
+            <Badge tone="brand">{result.opportunities.length} oportunidade(s)</Badge>
+          </div>
+        </div>
+        {segment.editorial_identity ? (
+          <p className="mt-2 text-[13px] leading-relaxed text-ink-soft">{segment.editorial_identity}</p>
+        ) : null}
+        {segment.confidence === 'baixa' || segment.confidence_reason ? (
+          <p className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-faint">
+            {segment.confidence === 'baixa' ? 'Classificação com baixa confiança (dados insuficientes). ' : ''}
+            {segment.confidence_reason}
+          </p>
+        ) : null}
+
+        <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div>
+            <p className="text-[10px] font-semibold tracking-[0.14em] text-faint uppercase">Principais pilares</p>
+            {segment.editorial_pillars.length > 0 ? (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {segment.editorial_pillars.slice(0, 6).map((item, index) => (
+                  <span key={`${item}-${index}`} className="max-w-full rounded-lg border border-brand-400/20 bg-brand-500/[0.06] px-2 py-1 text-[11px] leading-snug break-words text-ink-soft">
+                    {item}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-2 text-xs text-muted">Não identificados nos dados.</p>
+            )}
+          </div>
+          <div>
+            <p className="text-[10px] font-semibold tracking-[0.14em] text-faint uppercase">Formatos identificados</p>
+            {segment.content_formats.length > 0 ? (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {segment.content_formats.slice(0, 6).map((item, index) => (
+                  <span key={`${item}-${index}`} className="max-w-full rounded-lg border border-line bg-abyss-900/50 px-2 py-1 text-[11px] leading-snug break-words text-ink-soft">
+                    {item}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-2 text-xs text-muted">Não identificados nos dados.</p>
+            )}
+          </div>
+          <div>
+            <p className="text-[10px] font-semibold tracking-[0.14em] text-faint uppercase">Público provável</p>
+            {segment.audience_characteristics.length > 0 ? (
+              <ul className="mt-2 space-y-1 text-xs leading-relaxed text-muted">
+                {segment.audience_characteristics.slice(0, 4).map((item, index) => (
+                  <li key={`${item}-${index}`}>• {item}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-2 text-xs text-muted">Não identificado nos dados.</p>
+            )}
+          </div>
+          <div>
+            <p className="text-[10px] font-semibold tracking-[0.14em] text-faint uppercase">Concorrentes mais relevantes</p>
+            {topCompetitors.length > 0 ? (
+              <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-muted">
+                {topCompetitors.map((item) => (
+                  <li key={item.channel_id} className="break-words">
+                    <span className="font-medium text-ink-soft">{item.title}</span>{' '}
+                    <span className="text-faint">
+                      · {item.channel_category === 'format_reference' ? 'referência de formato' : 'concorrente direto'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-2 text-xs text-muted">Nenhum canal relevante encontrado.</p>
+            )}
+          </div>
+          <div className="md:col-span-2">
+            <p className="text-[10px] font-semibold tracking-[0.14em] text-faint uppercase">Oportunidades identificadas</p>
+            {topOpportunities.length > 0 || topTopics.length > 0 ? (
+              <ul className="mt-2 space-y-1 text-xs leading-relaxed text-muted">
+                {topOpportunities.map((item, index) => (
+                  <li key={`${item.title}-${index}`} className="break-words">
+                    • <span className="font-medium text-ink-soft">{item.title}</span>
+                    {item.basis === 'dados_comprovados' ? <span className="text-success"> · comprovado</span> : <span className="text-faint"> · hipótese</span>}
+                  </li>
+                ))}
+                {topOpportunities.length === 0
+                  ? topTopics.map((item, index) => (
+                      <li key={`${item.topic}-${index}`} className="break-words">• {item.topic}</li>
+                    ))
+                  : null}
+              </ul>
+            ) : (
+              <p className="mt-2 text-xs text-muted">Nenhuma oportunidade identificada nesta análise.</p>
+            )}
+          </div>
+        </div>
+      </Card>
+
+      <details className="rounded-2xl border border-line bg-panel/70">
+        <summary className="cursor-pointer list-none px-5 py-4 text-sm font-semibold text-ink-soft">
+          Ver análise completa do segmento, pilares, público e evidências
+        </summary>
+        <Card className="rounded-none border-0 bg-transparent shadow-none">
         <CardHeader>
           <div>
             <div className="flex items-center gap-2">
@@ -654,11 +768,16 @@ export function MarketMapView({ run }: { run: ResearchRun }) {
                   <p className="text-[10px] font-semibold tracking-[0.14em] text-faint uppercase">
                     Pilares editoriais
                   </p>
-                  <ul className="mt-2 space-y-1 text-[13px] leading-relaxed text-muted">
+                  <div className="mt-2 flex flex-wrap gap-1.5">
                     {segment.editorial_pillars.map((item, index) => (
-                      <li key={`${item}-${index}`}>• {item}</li>
+                      <span
+                        key={`${item}-${index}`}
+                        className="max-w-full rounded-lg border border-brand-400/20 bg-brand-500/[0.06] px-2 py-1 text-[11px] leading-snug break-words text-ink-soft"
+                      >
+                        {item}
+                      </span>
                     ))}
-                  </ul>
+                  </div>
                 </div>
               ) : null}
               {segment.narrative_types.length > 0 ? (
@@ -791,7 +910,8 @@ export function MarketMapView({ run }: { run: ResearchRun }) {
             </div>
           ) : null}
         </CardContent>
-      </Card>
+        </Card>
+      </details>
 
       <Card>
         <CardHeader>
@@ -932,6 +1052,10 @@ export function MarketMapView({ run }: { run: ResearchRun }) {
         </CardContent>
       </Card>
 
+      <details className="rounded-2xl border border-line bg-panel/70">
+        <summary className="cursor-pointer list-none px-5 py-4 text-sm font-semibold text-ink-soft">
+          Ver análises complementares (temas, formatos, canais pequenos e assuntos pouco explorados)
+        </summary>
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader>
@@ -1055,6 +1179,7 @@ export function MarketMapView({ run }: { run: ResearchRun }) {
           </CardContent>
         </Card>
       </div>
+      </details>
 
       <Card>
         <CardHeader>

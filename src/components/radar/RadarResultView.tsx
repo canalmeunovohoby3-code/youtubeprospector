@@ -139,171 +139,142 @@ function RecommendationCard({
   const videoRefs = recommendation.references.videos
 
   return (
-    <article className="rounded-2xl border border-brand-400/20 bg-abyss-900/40 p-4 sm:p-5">
+    <article className="rounded-2xl border border-brand-400/20 bg-abyss-900/40 p-4">
       <div className="flex flex-wrap items-center gap-1.5">
         <Badge tone={priority.tone}>{priority.label}</Badge>
         <Badge tone="neutral">{recommendationTypeLabel[recommendation.opportunity_type]}</Badge>
         <Badge tone={scoreTone(potential.confidence)}>Confiança {potential.confidence}</Badge>
         <Badge tone="brand">{potentialLabel}</Badge>
+        <span className="text-[11px] text-faint">
+          {videoRefs.length} vídeo(s) · {channelRefs.length} canal(is) de referência
+        </span>
       </div>
 
-      <h3 className="mt-3 font-display text-base leading-snug font-semibold tracking-[-0.01em] text-ink">
+      <h3 className="mt-2.5 font-display text-base leading-snug font-semibold tracking-[-0.01em] text-ink">
         {recommendation.suggested_title}
       </h3>
-      <p className="mt-2 text-[13px] leading-relaxed text-ink-soft">{recommendation.idea}</p>
-
-      <div className="mt-4 grid gap-3 text-[13px] leading-relaxed md:grid-cols-2">
-        {recommendation.why_it_can_work ? (
-          <div className="rounded-xl border border-line bg-panel/50 p-3">
-            <p className="text-[10px] font-semibold tracking-[0.14em] text-brand-400 uppercase">
-              Por que essa ideia pode funcionar
-            </p>
-            <p className="mt-1 text-ink-soft">{recommendation.why_it_can_work}</p>
-          </div>
-        ) : null}
-        {recommendation.channel_fit ? (
-          <div className="rounded-xl border border-line bg-panel/50 p-3">
-            <p className="text-[10px] font-semibold tracking-[0.14em] text-brand-400 uppercase">
-              Adequação ao canal
-            </p>
-            <p className="mt-1 text-ink-soft">{recommendation.channel_fit}</p>
-          </div>
-        ) : null}
-        {recommendation.differential ? (
-          <div className="rounded-xl border border-line bg-panel/50 p-3 md:col-span-2">
-            <p className="text-[10px] font-semibold tracking-[0.14em] text-brand-400 uppercase">
-              Diferencial / abordagem original
-            </p>
-            <p className="mt-1 text-ink-soft">{recommendation.differential}</p>
-          </div>
-        ) : null}
-      </div>
-
-      {recommendation.opportunity_signals.length > 0 ? (
-        <div className="mt-3">
-          <p className="text-[10px] font-semibold tracking-[0.14em] text-brand-400 uppercase">
-            Sinais de oportunidade
-          </p>
-          <ul className="mt-1.5 flex flex-wrap gap-1.5">
-            {recommendation.opportunity_signals.map((signal, index) => (
-              <li
-                key={`${signal}-${index}`}
-                className="rounded-lg border border-line bg-overlay-2 px-2.5 py-1 text-[11px] leading-relaxed text-ink-soft"
-              >
-                {signal}
-              </li>
-            ))}
-          </ul>
-        </div>
+      <p className="mt-1.5 text-[13px] leading-relaxed text-ink-soft">{recommendation.idea}</p>
+      {recommendation.why_it_can_work ? (
+        <p className="mt-2 line-clamp-3 text-xs leading-relaxed text-muted">
+          <span className="font-medium text-ink-soft">Por que pode funcionar:</span>{' '}
+          {recommendation.why_it_can_work}
+        </p>
       ) : null}
 
-      <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl border border-line bg-abyss-900/40 p-3 sm:grid-cols-5">
-        {recommendationScoreLabels.map((item) => {
-          const level = recommendation.scores[item.key]
-          return (
-            <div key={item.key}>
-              <p className="text-[10px] tracking-wide text-faint uppercase">{item.label}</p>
-              <div className="mt-1">
-                <Badge tone={scoreTone(level)}>{level}</Badge>
+      <details className="mt-3 rounded-xl border border-line bg-panel/40">
+        <summary className="cursor-pointer list-none px-3 py-2 text-[11px] font-medium text-ink-soft">
+          Ver análise completa, notas, adequação e referências
+        </summary>
+        <div className="space-y-3 border-t border-line/70 p-3">
+          <div className="grid gap-2 text-xs leading-relaxed md:grid-cols-2">
+            {recommendation.channel_fit ? (
+              <div>
+                <p className="text-[10px] tracking-wide text-faint uppercase">Adequação ao canal</p>
+                <p className="mt-0.5 text-ink-soft">{recommendation.channel_fit}</p>
               </div>
+            ) : null}
+            {recommendation.differential ? (
+              <div>
+                <p className="text-[10px] tracking-wide text-faint uppercase">Diferencial / abordagem original</p>
+                <p className="mt-0.5 text-ink-soft">{recommendation.differential}</p>
+              </div>
+            ) : null}
+          </div>
+
+          {recommendation.opportunity_signals.length > 0 ? (
+            <div>
+              <p className="text-[10px] font-semibold tracking-[0.14em] text-brand-400 uppercase">Sinais de oportunidade</p>
+              <ul className="mt-1.5 flex flex-wrap gap-1.5">
+                {recommendation.opportunity_signals.map((signal, index) => (
+                  <li key={`${signal}-${index}`} className="rounded-lg border border-line bg-overlay-2 px-2 py-0.5 text-[11px] leading-relaxed text-ink-soft">
+                    {signal}
+                  </li>
+                ))}
+              </ul>
             </div>
-          )
-        })}
-      </div>
+          ) : null}
 
-      <p className="mt-3 rounded-xl border border-line/70 bg-overlay-2/40 px-3 py-2 text-xs leading-relaxed text-muted">
-        <span className="font-medium text-ink-soft">Potencial estimado ({potential.level}):</span>{' '}
-        {potential.justification}
-        {' '}Avaliação qualitativa baseada nos dados reais desta pesquisa; sem promessa de visualizações.
-      </p>
-
-      <div className="mt-4 grid gap-3 lg:grid-cols-2">
-        {videoRefs.length > 0 ? (
-          <div>
-            <p className="text-[10px] font-semibold tracking-[0.14em] text-faint uppercase">
-              Vídeos de referência ({videoRefs.length})
-            </p>
-            <ul className="mt-1.5 space-y-2">
-              {videoRefs.map((video) => (
-                <li key={video.video_id} className="flex gap-2.5 rounded-xl border border-line bg-panel/40 p-2.5">
-                  {video.thumbnail_url ? (
-                    <a href={video.url} target="_blank" rel="noopener noreferrer" className="shrink-0">
-                      <img
-                        src={video.thumbnail_url}
-                        alt=""
-                        loading="lazy"
-                        className="h-12 w-20 rounded-lg border border-line object-cover"
-                      />
-                    </a>
-                  ) : null}
-                  <div className="min-w-0 flex-1">
-                    <a
-                      href={video.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-start gap-1 text-xs leading-snug font-medium text-ink-soft transition hover:text-brand-200"
-                    >
-                      <span className="line-clamp-2">{video.title}</span>
-                      <ArrowUpRight className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
-                    </a>
-                    <p className="mt-0.5 text-[11px] text-muted">
-                      {video.channel_title}
-                      {video.view_count !== null ? ` · ${formatNumber(video.view_count)} views` : ''}
-                      {video.subscriber_count !== null ? ` · ${formatNumber(video.subscriber_count)} inscritos` : ''}
-                    </p>
-                    <p className="mt-0.5 text-[10px] text-faint">
-                      Relevância {video.relevance} · Desempenho {video.performance_level.replaceAll('_', ' ')}
-                    </p>
+          <div className="grid grid-cols-2 gap-2 rounded-xl border border-line bg-abyss-900/40 p-2.5 sm:grid-cols-5">
+            {recommendationScoreLabels.map((item) => {
+              const level = recommendation.scores[item.key]
+              return (
+                <div key={item.key}>
+                  <p className="text-[10px] tracking-wide text-faint uppercase">{item.label}</p>
+                  <div className="mt-1">
+                    <Badge tone={scoreTone(level)}>{level}</Badge>
                   </div>
-                </li>
-              ))}
-            </ul>
+                </div>
+              )
+            })}
           </div>
-        ) : null}
-        {channelRefs.length > 0 ? (
-          <div>
-            <p className="text-[10px] font-semibold tracking-[0.14em] text-faint uppercase">
-              Canais de referência ({channelRefs.length})
-            </p>
-            <ul className="mt-1.5 space-y-2">
-              {channelRefs.map((channel) => (
-                <li key={channel.channel_id} className="flex gap-2.5 rounded-xl border border-line bg-panel/40 p-2.5">
-                  {channel.thumbnail_url ? (
-                    <a href={channel.url} target="_blank" rel="noopener noreferrer" className="shrink-0">
-                      <img
-                        src={channel.thumbnail_url}
-                        alt=""
-                        loading="lazy"
-                        className="h-10 w-10 rounded-full border border-line object-cover"
-                      />
-                    </a>
-                  ) : null}
-                  <div className="min-w-0 flex-1">
-                    <a
-                      href={channel.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-start gap-1 text-xs leading-snug font-medium text-ink-soft transition hover:text-brand-200"
-                    >
-                      <span className="truncate">{channel.title}</span>
-                      <ArrowUpRight className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
-                    </a>
-                    <p className="mt-0.5 text-[11px] text-muted">
-                      {referenceMeta[channel.classification]?.label ?? channel.classification} · confiança {channel.confidence}
-                      {channel.subscriber_count !== null ? ` · ${formatNumber(channel.subscriber_count)} inscritos` : ''}
-                    </p>
-                    {channel.relation_summary ? (
-                      <p className="mt-0.5 line-clamp-2 text-[10px] leading-relaxed text-faint">{channel.relation_summary}</p>
-                    ) : null}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
-      </div>
 
-      <div className="mt-4 flex justify-end">
+          <p className="rounded-xl border border-line/70 bg-overlay-2/40 px-3 py-2 text-xs leading-relaxed text-muted">
+            <span className="font-medium text-ink-soft">Potencial estimado ({potential.level}):</span>{' '}
+            {potential.justification} Avaliação qualitativa baseada nos dados reais desta pesquisa; sem promessa de visualizações.
+          </p>
+
+          <div className="grid gap-3 lg:grid-cols-2">
+            {videoRefs.length > 0 ? (
+              <div>
+                <p className="text-[10px] font-semibold tracking-[0.14em] text-faint uppercase">
+                  Vídeos de referência ({videoRefs.length})
+                </p>
+                <ul className="mt-1.5 space-y-1.5">
+                  {videoRefs.map((video) => (
+                    <li key={video.video_id} className="flex gap-2 rounded-xl border border-line bg-panel/40 p-2">
+                      {video.thumbnail_url ? (
+                        <a href={video.url} target="_blank" rel="noopener noreferrer" className="shrink-0">
+                          <img src={video.thumbnail_url} alt="" loading="lazy" className="h-10 w-16 rounded-md border border-line object-cover" />
+                        </a>
+                      ) : null}
+                      <div className="min-w-0 flex-1">
+                        <a href={video.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-start gap-1 text-[11px] leading-snug font-medium text-ink-soft hover:text-brand-200">
+                          <span className="line-clamp-2">{video.title}</span>
+                          <ArrowUpRight className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
+                        </a>
+                        <p className="mt-0.5 text-[10px] text-muted">
+                          {video.channel_title}
+                          {video.view_count !== null ? ` · ${formatNumber(video.view_count)} views` : ''}
+                          {video.subscriber_count !== null ? ` · ${formatNumber(video.subscriber_count)} inscritos` : ''}
+                        </p>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {channelRefs.length > 0 ? (
+              <div>
+                <p className="text-[10px] font-semibold tracking-[0.14em] text-faint uppercase">
+                  Canais de referência ({channelRefs.length})
+                </p>
+                <ul className="mt-1.5 space-y-1.5">
+                  {channelRefs.map((channel) => (
+                    <li key={channel.channel_id} className="flex gap-2 rounded-xl border border-line bg-panel/40 p-2">
+                      {channel.thumbnail_url ? (
+                        <a href={channel.url} target="_blank" rel="noopener noreferrer" className="shrink-0">
+                          <img src={channel.thumbnail_url} alt="" loading="lazy" className="h-9 w-9 rounded-full border border-line object-cover" />
+                        </a>
+                      ) : null}
+                      <div className="min-w-0 flex-1">
+                        <a href={channel.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-start gap-1 text-[11px] leading-snug font-medium text-ink-soft hover:text-brand-200">
+                          <span className="truncate">{channel.title}</span>
+                          <ArrowUpRight className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
+                        </a>
+                        <p className="mt-0.5 text-[10px] text-muted">
+                          {referenceMeta[channel.classification]?.label ?? channel.classification} · confiança {channel.confidence}
+                        </p>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </details>
+
+      <div className="mt-3 flex justify-end">
         <Button
           size="sm"
           className="text-[11px] font-semibold tracking-wide"
@@ -378,17 +349,39 @@ function ChannelCard({ channel }: { channel: RadarChannel }) {
         </div>
       </div>
       {channel.relation_summary ? (
-        <p className="mt-3 text-xs leading-relaxed text-muted">
+        <p className="mt-2.5 line-clamp-2 text-xs leading-relaxed text-muted">
           <span className="font-medium text-ink-soft">Relação editorial:</span> {channel.relation_summary}
         </p>
       ) : null}
-      {channel.detected_niche || channel.detected_formats.length > 0 ? (
-        <p className="mt-1.5 text-[11px] leading-relaxed text-faint">
-          {channel.detected_niche ? `Nicho detectado: ${channel.detected_niche}` : ''}
-          {channel.detected_niche && channel.detected_formats.length > 0 ? ' · ' : ''}
-          {channel.detected_formats.length > 0 ? `Formatos: ${channel.detected_formats.join(', ')}` : ''}
-        </p>
-      ) : null}
+      <details className="mt-2 rounded-xl border border-line bg-abyss-900/30">
+        <summary className="cursor-pointer list-none px-3 py-2 text-[11px] font-medium text-ink-soft">
+          Ver justificativa e detalhes
+        </summary>
+        <div className="space-y-1 border-t border-line/70 px-3 py-2.5 text-[11px] leading-relaxed text-muted">
+          {channel.relation_summary ? (
+            <p>
+              <span className="font-medium text-ink-soft">Justificativa:</span> {channel.relation_summary}
+            </p>
+          ) : null}
+          {channel.detected_niche ? (
+            <p>
+              <span className="font-medium text-ink-soft">Nicho detectado:</span> {channel.detected_niche}
+            </p>
+          ) : null}
+          {channel.detected_formats.length > 0 ? (
+            <p>
+              <span className="font-medium text-ink-soft">Formatos:</span>{' '}
+              {channel.detected_formats.join(', ')}
+            </p>
+          ) : null}
+          {channel.sample_video_titles.length > 0 ? (
+            <p>
+              <span className="font-medium text-ink-soft">Amostra de vídeos:</span>{' '}
+              {channel.sample_video_titles.slice(0, 4).join(' · ')}
+            </p>
+          ) : null}
+        </div>
+      </details>
     </Card>
   )
 }
@@ -506,11 +499,7 @@ function RadarVideoCard({
             <span className="font-medium text-ink-soft">{video.channel_title}</span>
           )}
           {video.published_at ? ` · publicado em ${formatDate(video.published_at)}` : ''}
-          {video.video_age_days !== null ? ` (${video.video_age_days} dia(s))` : ''}
           {duration ? ` · duração ${duration}` : ''}
-          {video.data_origin === 'cache'
-            ? ` · dados em cache${video.cached_at ? ` (coletados em ${formatDateTime(video.cached_at)})` : ''}`
-            : ''}
         </p>
 
         <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl border border-line bg-abyss-900/40 p-3 text-xs sm:grid-cols-4">
@@ -541,59 +530,61 @@ function RadarVideoCard({
               ) : null}
             </p>
           </div>
-          {video.views_per_day !== null ? (
-            <div>
-              <p className="text-[10px] tracking-wide text-faint uppercase">Views/dia</p>
-              <p className="mt-0.5 font-medium text-ink-soft tabular-nums">
-                {formatNumber(Math.round(video.views_per_day))}
-              </p>
-            </div>
-          ) : null}
-          {video.channel_baseline_source === 'channel_uploads' ? (
-            <div className="col-span-2 sm:col-span-3">
-              <p className="text-[10px] tracking-wide text-faint uppercase">Base de comparação</p>
-              <p className="mt-0.5 text-ink-soft">Uploads recentes reais do próprio canal</p>
-            </div>
-          ) : null}
-        </div>
-
-        <div className="mt-3.5">
-          <p className="text-[10px] font-semibold tracking-[0.14em] text-brand-400 uppercase">
-            Por que esse vídeo chamou atenção?
-          </p>
-          <ul className="mt-1.5 space-y-1">
-            {strengths.map((item, index) => (
-              <li key={`${item}-${index}`} className="flex gap-2 text-[13px] leading-relaxed text-ink-soft">
-                <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-brand-400" aria-hidden />
-                <span>{item}</span>
-              </li>
-            ))}
-          </ul>
         </div>
 
         {reason ? (
-          <p className="mt-3 rounded-xl border border-line/70 bg-overlay-2/40 px-3 py-2 text-xs leading-relaxed text-muted">
+          <p className="mt-2.5 line-clamp-3 rounded-xl border border-line/70 bg-overlay-2/40 px-3 py-2 text-xs leading-relaxed text-muted">
             <span className="font-medium text-ink-soft">Motivo da seleção:</span>{' '}
             {reason}
           </p>
         ) : null}
-        {video.relevance_reason ? (
-          <p className="mt-2 text-[11px] leading-relaxed text-faint">
-            <span className="font-medium text-ink-soft">Relevância editorial:</span>{' '}
-            {video.relevance_reason}
-            {video.editorial_fit ? ` · ${video.editorial_fit}` : ''}
-          </p>
-        ) : null}
-        <p className="mt-1.5 text-[10px] leading-relaxed text-faint">
-          Dados reais: YouTube Data API v3{video.ai_interpretation ? ' · relevância, motivo e pontos fortes: interpretação da IA' : ''}
-        </p>
 
-        {video.outlier_reasons.length > 0 ? (
-          <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-success">
-            <TrendingUp className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-            <span>{video.outlier_reasons.join(' · ')}</span>
-          </p>
-        ) : null}
+        <details className="mt-2.5 rounded-xl border border-line bg-abyss-900/30">
+          <summary className="cursor-pointer list-none px-3 py-2 text-[11px] font-medium text-ink-soft">
+            Ver justificativa e pontos fortes
+          </summary>
+          <div className="space-y-2 border-t border-line/70 px-3 py-2.5 text-[11px] leading-relaxed text-muted">
+            {strengths.length > 0 ? (
+              <div>
+                <p className="text-[10px] tracking-wide text-faint uppercase">Por que chamou atenção</p>
+                <ul className="mt-1 space-y-1">
+                  {strengths.map((item, index) => (
+                    <li key={`${item}-${index}`}>• {item}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {video.relevance_reason ? (
+              <p>
+                <span className="font-medium text-ink-soft">Relevância editorial:</span>{' '}
+                {video.relevance_reason}
+                {video.editorial_fit ? ` · ${video.editorial_fit}` : ''}
+              </p>
+            ) : null}
+            {video.outlier_reasons.length > 0 ? (
+              <p className="flex items-start gap-1.5 text-success">
+                <TrendingUp className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+                <span>{video.outlier_reasons.join(' · ')}</span>
+              </p>
+            ) : null}
+            <p className="text-faint">
+              {video.views_per_day !== null
+                ? `Views/dia: ${formatNumber(Math.round(video.views_per_day))} · `
+                : ''}
+              {video.video_age_days !== null ? `Idade: ${video.video_age_days} dia(s) · ` : ''}
+              {video.channel_baseline_source === 'channel_uploads'
+                ? 'Base: uploads recentes do próprio canal'
+                : 'Base: dados públicos disponíveis'}
+            </p>
+            <p className="text-faint">
+              Dados reais: YouTube Data API v3
+              {video.data_origin === 'cache'
+                ? ` · em cache${video.cached_at ? ` (coletados em ${formatDateTime(video.cached_at)})` : ''}`
+                : ''}
+              {video.ai_interpretation ? ' · relevância, motivo e pontos fortes: interpretação da IA' : ''}
+            </p>
+          </div>
+        </details>
 
         <div className="mt-auto flex items-center gap-2 pt-4">
           <Button
@@ -836,22 +827,10 @@ export function RadarResultView({ run }: { run: ResearchRun }) {
             <span className="font-medium text-ink-soft">{result.sources_summary.profile_niche}</span>
           </p>
         ) : null}
-        {result?.queries_used?.length ? (
-          <p className="mt-1 text-[11px] leading-relaxed text-faint">
-            Consultas usadas: {result.queries_used.map((query) => `"${query}"`).join(' · ')}
-          </p>
-        ) : null}
-
         {run.error_message ? (
           <Alert tone="danger" title="A pesquisa falhou" className="mt-4">
             {run.error_message}
           </Alert>
-        ) : null}
-
-        {run.summary ? (
-          <p className="mt-3 line-clamp-3 text-[13px] leading-relaxed text-ink-soft">
-            {run.summary}
-          </p>
         ) : null}
 
         {result?.no_results ? (
@@ -891,6 +870,31 @@ export function RadarResultView({ run }: { run: ResearchRun }) {
             {videos.filter((video) => video.opportunity_indicator === 'alta').length} com oportunidade alta
           </Badge>
         </div>
+        {((channels.length > 0 && channels.length < 10) ||
+          (videos.length > 0 && videos.length < 15)) ? (
+          <p className="mt-3 text-[11px] leading-relaxed text-faint">
+            Foram aprovados {channels.length} canal(is) e {videos.length} vídeo(s) com evidência
+            editorial suficiente. A lista não foi preenchida com resultados fracos para atingir uma
+            quantidade mínima.
+          </p>
+        ) : null}
+
+        <details className="mt-3 rounded-xl border border-line bg-abyss-900/40">
+          <summary className="cursor-pointer list-none px-3.5 py-2.5 text-xs font-medium text-ink-soft">
+            Ver resumo, justificativa, limitações e critérios
+          </summary>
+          <div className="space-y-2 border-t border-line/70 px-3.5 py-3 text-[11px] leading-relaxed text-faint">
+            {run.summary ? <p className="text-[13px] leading-relaxed text-ink-soft">{run.summary}</p> : null}
+            {result?.queries_used?.length ? (
+              <p>
+                Consultas usadas: {result.queries_used.map((query) => `"${query}"`).join(' · ')}
+              </p>
+            ) : null}
+            {result?.recommendation_note ? <p>{result.recommendation_note}</p> : null}
+            <p>{result?.criteria.description}</p>
+          </div>
+        </details>
+
         {result?.exclusions && Object.values(result.exclusions).some((value) => value > 0) ? (
           <details className="mt-3 rounded-xl border border-line bg-abyss-900/40">
             <summary className="cursor-pointer list-none px-3.5 py-2.5 text-xs font-medium text-ink-soft">
@@ -901,72 +905,6 @@ export function RadarResultView({ run }: { run: ResearchRun }) {
             </p>
           </details>
         ) : null}
-
-        <details className="mt-4 rounded-xl border border-line bg-abyss-900/40">
-          <summary className="cursor-pointer list-none px-3.5 py-2.5 text-xs font-medium text-ink-soft">
-            Critérios usados para classificar vídeos fora da curva
-          </summary>
-          <p className="border-t border-line/70 px-3.5 py-3 text-[11px] leading-relaxed text-faint">
-            {result?.criteria.description}
-          </p>
-        </details>
-      </Card>
-
-      <Card className="border-brand-400/25">
-        <CardHeader>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Sparkles className="h-4 w-4 text-brand-300" aria-hidden />
-              <CardTitle>OPORTUNIDADES RECOMENDADAS PELA IA</CardTitle>
-              {result?.recommendations.length ? (
-                <Badge tone="brand">{result.recommendations.length} ideia(s)</Badge>
-              ) : null}
-              {result?.recommendation_generated_at ? (
-                <span className="text-[11px] text-faint">
-                  geradas em {formatDateTime(result.recommendation_generated_at)}
-                </span>
-              ) : null}
-            </div>
-            <p className="mt-1 text-xs text-muted">
-              O motor cruza o perfil editorial do canal, os canais aprovados, os vídeos reais desta
-              pesquisa e o histórico de ideias para sugerir o que vale a pena produzir agora. As
-              recomendações não substituem os resultados originais abaixo.
-            </p>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {!result || result.recommendation_status === 'not_generated' ? (
-            <Alert tone="info">
-              Esta pesquisa foi salva antes do motor de recomendações. Execute uma nova pesquisa no
-              Radar para gerar oportunidades recomendadas pela IA.
-            </Alert>
-          ) : result.recommendation_status === 'failed' ? (
-            <Alert tone="warning">
-              {result.recommendation_note ??
-                'Não foi possível gerar recomendações nesta execução. Os resultados da pesquisa foram preservados; tente novamente mais tarde.'}
-            </Alert>
-          ) : result.recommendation_status === 'insufficient_data' ||
-            result.recommendations.length === 0 ? (
-            <Alert tone="info">
-              {result.recommendation_note ??
-                'Não há evidências reais suficientes nesta pesquisa para recomendar ideias com segurança. Nenhuma recomendação genérica foi criada.'}
-            </Alert>
-          ) : (
-            <div className="space-y-4">
-              {result.recommendation_note ? (
-                <Alert tone="info">{result.recommendation_note}</Alert>
-              ) : null}
-              {result.recommendations.map((recommendation) => (
-                <RecommendationCard
-                  key={recommendation.id}
-                  recommendation={recommendation}
-                  sending={sendingRecommendationId === recommendation.id}
-                  onSend={(item) => void handleSendRecommendation(item)}
-                />
-              ))}
-            </div>
-          )}
-        </CardContent>
       </Card>
 
       <Card>
@@ -1251,6 +1189,63 @@ export function RadarResultView({ run }: { run: ResearchRun }) {
                 </div>
               ) : null}
             </>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card className="border-brand-400/25">
+        <CardHeader>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Sparkles className="h-4 w-4 text-brand-300" aria-hidden />
+              <CardTitle>OPORTUNIDADES RECOMENDADAS PELA IA</CardTitle>
+              {result?.recommendations.length ? (
+                <Badge tone="brand">{result.recommendations.length} ideia(s)</Badge>
+              ) : null}
+              {result?.recommendation_generated_at ? (
+                <span className="text-[11px] text-faint">
+                  geradas em {formatDateTime(result.recommendation_generated_at)}
+                </span>
+              ) : null}
+            </div>
+            <p className="mt-1 text-xs text-muted">
+              O motor cruza o perfil editorial do canal, os canais aprovados, os vídeos reais desta
+              pesquisa e o histórico de ideias para sugerir o que vale a pena produzir agora. As
+              recomendações complementam os canais e vídeos originais desta pesquisa.
+            </p>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {!result || result.recommendation_status === 'not_generated' ? (
+            <Alert tone="info">
+              Esta pesquisa foi salva antes do motor de recomendações. Execute uma nova pesquisa no
+              Radar para gerar oportunidades recomendadas pela IA.
+            </Alert>
+          ) : result.recommendation_status === 'failed' ? (
+            <Alert tone="warning">
+              {result.recommendation_note ??
+                'Não foi possível gerar recomendações nesta execução. Os resultados da pesquisa foram preservados; tente novamente mais tarde.'}
+            </Alert>
+          ) : result.recommendation_status === 'insufficient_data' ||
+            result.recommendations.length === 0 ? (
+            <Alert tone="info">
+              {result.recommendation_note ??
+                'Não há evidências reais suficientes nesta pesquisa para recomendar ideias com segurança. Nenhuma recomendação genérica foi criada.'}
+            </Alert>
+          ) : (
+            <div className="space-y-4">
+              {result.recommendation_note ? (
+                <Alert tone="info">{result.recommendation_note}</Alert>
+              ) : null}
+              {result.recommendations.map((recommendation) => (
+                <RecommendationCard
+                  key={recommendation.id}
+                  recommendation={recommendation}
+                  sending={sendingRecommendationId === recommendation.id}
+                  onSend={(item) => void handleSendRecommendation(item)}
+                />
+              ))}
+            </div>
           )}
         </CardContent>
       </Card>

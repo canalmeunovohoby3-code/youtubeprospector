@@ -2,12 +2,15 @@ import { buildSystemPrompt, getAgent } from './agents.ts'
 import { deepseekChat } from './deepseek.ts'
 import { HttpError } from './http.ts'
 import {
+  MAX_SEARCH_QUERY_LENGTH,
   buildDeclaredIdentity,
   cleanText as cleanIntelligenceText,
   detectHandle,
   detectYoutubeChannelId,
+  prepareSearchQueries,
   resolveChannelReference,
   resolveYoutubeChannelId,
+  shortenSearchQuery,
   stringList as intelligenceStringList,
   uniqueStrings as intelligenceUniqueStrings,
 } from './channelIntelligence.ts'
@@ -517,7 +520,9 @@ Analise em conjunto: identidade declarada pelo criador nas configurações (note
 Regras obrigatórias:
 - A identidade declarada e a descrição do canal têm PRIORIDADE para definir o posicionamento e o conceito editorial. Os vídeos publicados são evidência e exemplos do que já foi feito, não um limite para o futuro do canal.
 - Quando o canal tiver poucos vídeos (3 a 8), NÃO deixe a amostra limitar ou estreitar o posicionamento: combine identidade declarada + descrição + evidências observadas; reduza a confiança da inferência se necessário, mas respeite a proposta declarada.
-- Não presuma um segmento fixo (ex.: finanças pessoais) apenas porque alguns vídeos mencionam dinheiro; identifique o conceito editorial real (histórias, experiências, decisões, mudanças, profissões, negócios, desafios, situações cotidianas ou qualquer outro segmento).
+- Quando os vídeos abordarem temas variados, identifique primeiro o TERRITÓRIO/UNIVERSO EDITORIAL MAIS AMPLO (segmento guarda-chuva e conceito) e liste os pilares; NÃO reduza o canal a um único tema só porque alguns vídeos recentes falam dele. Exemplo universal: um canal de histórias sobre decisões e experiências da vida real não deve ser rotulado apenas como "finanças pessoais" só porque parte dos vídeos envolve dinheiro; finanças pode ser um dos pilares, não o território inteiro.
+- Use uma lista de pilares editoriais ampla e distinta (sem repetir o mesmo tema com palavras diferentes); "main_segment" deve descrever o território editorial principal de forma clara, e "subsegments" os recortes específicos.
+- A classificação é universal e dinâmica: não presuma nicho fixo por palavras isoladas; identifique o conceito editorial real a partir de identidade declarada, descrição e evidências dos vídeos.
 - A classificação é universal: história, geografia, ciência, tecnologia, viagens, documentários, finanças, negócios, educação, entretenimento, esportes, games, culinária, música, cultura, natureza ou segmentos novos que surgirem dos dados.
 - NÃO classifique apenas pelo nome ou por palavras isoladas; use evidências reais dos vídeos analisados.
 - Nunca invente métricas, canais, vídeos ou tendências. Baseie cada conclusão nos dados fornecidos.
@@ -703,15 +708,42 @@ Retorne exclusivamente JSON:
         `Classificação baseada em ${input.videos.length} vídeo(s) reais analisado(s).`
 
   const contentFormats = cleanStringList(parsed.content_formats, 10, 160)
-  const searchQueries = cleanStringList(parsed.search_queries, 5, 120)
-  let formatReferenceQueries = cleanStringList(parsed.format_reference_queries, 4, 120)
+  const preparedSearch = prepareSearchQueries(
+    Array.isArray(parsed.search_queries) ? parsed.search_queries : [],
+    6,
+    MAX_SEARCH_QUERY_LENGTH,
+  )
+  const searchQueries = preparedSearch.queries
+  const preparedFormat = prepareSearchQueries(
+    Array.isArray(parsed.format_reference_queries) ? parsed.format_reference_queries : [],
+    5,
+    MAX_SEARCH_QUERY_LENGTH,
+  )
+  let formatReferenceQueries = preparedFormat.queries
   if (formatReferenceQueries.length === 0) {
-    formatReferenceQueries = contentFormats
-      .slice(0, 2)
-      .map((format) => `${format} storytelling`)
-    if (formatReferenceQueries.length === 0) {
-      formatReferenceQueries = ['storytelling narrativo YouTube', 'histórias em primeira pessoa POV']
-    }
+    formatReferenceQueries = prepareSearchQueries(
+      [
+        ...contentFormats.slice(0, 2).map((format) => `${format} storytelling`),
+        'storytelling narrativo YouTube',
+        'histórias em primeira pessoa POV',
+      ],
+      4,
+      MAX_SEARCH_QUERY_LENGTH,
+    ).queries
+  }
+  const preparedAdjacent = prepareSearchQueries(
+    Array.isArray(parsed.adjacent_market_queries) ? parsed.adjacent_market_queries : [],
+    4,
+    MAX_SEARCH_QUERY_LENGTH,
+  )
+  if (
+    preparedSearch.adjustments.length > 0 ||
+    preparedFormat.adjustments.length > 0 ||
+    preparedAdjacent.adjustments.length > 0
+  ) {
+    limitations.push(
+      'Algumas consultas geradas excederam 120 caracteres e foram reorganizadas automaticamente em consultas curtas e independentes.',
+    )
   }
   const declaredForPrompt = buildDeclaredIdentity(input.channelRow, input.settings)
   const segment: SegmentClassification = {
@@ -759,11 +791,17 @@ Retorne exclusivamente JSON:
     limitations,
     evidence: evidenceItems.map((item) => item.statement),
     evidence_items: evidenceItems,
-    search_queries: searchQueries.length > 0
-      ? searchQueries
-      : [mainSegment, ...cleanStringList(parsed.subsegments, 3, 160)].slice(0, 3),
+    search_queries: (() => {
+      if (searchQueries.length > 0) return searchQueries
+      const fallback = prepareSearchQueries(
+        [mainSegment, ...cleanStringList(parsed.subsegments, 3, 160)],
+        3,
+        MAX_SEARCH_QUERY_LENGTH,
+      ).queries
+      return fallback.length > 0 ? fallback : ['segmento do canal YouTube']
+    })(),
     format_reference_queries: formatReferenceQueries,
-    adjacent_market_queries: cleanStringList(parsed.adjacent_market_queries, 4, 120),
+    adjacent_market_queries: preparedAdjacent.queries,
     cadence,
   }
   return { segment, model: result.model, usage: result.usage }
@@ -869,61 +907,80 @@ export async function discoverCandidates(input: {
   let searchesSucceeded = 0
   const videoQueries = queries.slice(0, 2)
   for (const query of videoQueries) {
+    const safeQuery = shortenSearchQuery(query, MAX_SEARCH_QUERY_LENGTH)
+    if (!safeQuery) {
+      warnings.push(`Consulta de vídeo ignorada por ser inválida/longa demais (${query.length} caracteres).`)
+      continue
+    }
+    if (safeQuery !== query) {
+      warnings.push(`Consulta longa ajustada automaticamente: "${query.slice(0, 70)}…" → "${safeQuery}"`)
+    }
     searchesAttempted += 1
     try {
       const response = await youtubeApi<YouTubeSearchResponse>('search', {
         part: 'snippet',
         type: 'video',
-        q: query,
+        q: safeQuery,
         maxResults: '15',
         order: 'relevance',
       })
       searchesSucceeded += 1
       for (const item of response.items ?? []) {
-        addCandidate(item.snippet?.channelId, 'segment', query)
+        addCandidate(item.snippet?.channelId, 'segment', safeQuery)
       }
     } catch (error) {
       warnings.push(
-        `Busca de vídeos "${query}" falhou: ${error instanceof Error ? error.message : 'erro'}`.slice(0, 260),
+        `Busca de vídeos "${safeQuery}" falhou: ${error instanceof Error ? error.message : 'erro'}`.slice(0, 260),
       )
     }
   }
-  const channelQuery = queries[videoQueries.length] ?? queries[0] ?? input.segment.main_segment
-  searchesAttempted += 1
-  try {
-    const response = await youtubeApi<YouTubeSearchResponse>('search', {
-      part: 'snippet',
-      type: 'channel',
-      q: channelQuery,
-      maxResults: '10',
-    })
-    searchesSucceeded += 1
-    for (const item of response.items ?? []) {
-      addCandidate(item.id?.channelId ?? item.snippet?.channelId ?? null, 'segment', channelQuery)
+  const rawChannelQuery = queries[videoQueries.length] ?? queries[0] ?? input.segment.main_segment
+  const channelQuery = shortenSearchQuery(rawChannelQuery, MAX_SEARCH_QUERY_LENGTH)
+  if (channelQuery) {
+    searchesAttempted += 1
+    try {
+      const response = await youtubeApi<YouTubeSearchResponse>('search', {
+        part: 'snippet',
+        type: 'channel',
+        q: channelQuery,
+        maxResults: '10',
+      })
+      searchesSucceeded += 1
+      for (const item of response.items ?? []) {
+        addCandidate(item.id?.channelId ?? item.snippet?.channelId ?? null, 'segment', channelQuery)
+      }
+    } catch (error) {
+      warnings.push(
+        `Busca de canais "${channelQuery}" falhou: ${error instanceof Error ? error.message : 'erro'}`.slice(0, 260),
+      )
     }
-  } catch (error) {
-    warnings.push(
-      `Busca de canais "${channelQuery}" falhou: ${error instanceof Error ? error.message : 'erro'}`.slice(0, 260),
-    )
   }
   // Referências de formato em outros segmentos (storytelling, experiências, desafios, simulações)
   for (const query of formatReferenceQueries) {
+    const safeQuery = shortenSearchQuery(query, MAX_SEARCH_QUERY_LENGTH)
+    if (!safeQuery) {
+      warnings.push(`Consulta de referência ignorada por ser inválida/longa demais (${query.length} caracteres).`)
+      continue
+    }
+    if (safeQuery !== query) {
+      warnings.push(`Consulta de formato ajustada automaticamente: "${query.slice(0, 70)}…" → "${safeQuery}"`)
+    }
     searchesAttempted += 1
     try {
       const response = await youtubeApi<YouTubeSearchResponse>('search', {
         part: 'snippet',
         type: 'video',
-        q: query,
+        q: safeQuery,
         maxResults: '12',
         order: 'relevance',
       })
       searchesSucceeded += 1
       for (const item of response.items ?? []) {
-        addCandidate(item.snippet?.channelId, 'format_reference', query)
+        addCandidate(item.snippet?.channelId, 'format_reference', safeQuery)
       }
     } catch (error) {
       warnings.push(
-        `Busca de referência de formato "${query}" falhou: ${error instanceof Error ? error.message : 'erro'}`.slice(0, 260),
+        `Busca de referência de formato "${safeQuery}" falhou: ${error instanceof Error ? error.message : 'erro'}`.slice(0, 260),
       )
     }
   }

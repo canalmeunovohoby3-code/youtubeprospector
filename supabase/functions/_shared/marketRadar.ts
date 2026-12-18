@@ -1,4 +1,5 @@
 import { buildSystemPrompt, getAgent } from './agents.ts'
+import { MAX_SEARCH_QUERY_LENGTH, shortenSearchQuery } from './channelIntelligence.ts'
 import { deepseekChat } from './deepseek.ts'
 import { firecrawlRequest } from './firecrawl.ts'
 import { HttpError, sanitizeErrorMessage } from './http.ts'
@@ -792,7 +793,10 @@ export async function collectWebSources(query: string): Promise<{
 }> {
   try {
     const response = await firecrawlRequest<Record<string, unknown>>('/v2/search', {
-      query: `${query} YouTube tendências`,
+      query:
+      shortenSearchQuery(`${query} YouTube tendências`, MAX_SEARCH_QUERY_LENGTH) ||
+      shortenSearchQuery(query, MAX_SEARCH_QUERY_LENGTH) ||
+      'tendências YouTube',
       limit: 4,
     })
     const payload = response.data ?? {}

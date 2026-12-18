@@ -26,13 +26,25 @@ export function cleanText(value: unknown, maxLength: number): string {
   return typeof value === 'string' ? value.trim().slice(0, maxLength) : ''
 }
 
+export const MAX_SEARCH_QUERY_LENGTH = 120
+
+function cleanListMarker(value: string): string {
+  return value
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^(?:[\s•▪◦‣·*\-–—]+|\d+[.)]\s*)/, '')
+    .trim()
+}
+
 export function uniqueStrings(values: unknown[], limit = 20, maxLength = 160): string[] {
   const seen = new Set<string>()
   const output: string[] = []
   for (const value of values) {
     if (typeof value !== 'string') continue
-    const cleaned = value.replace(/\s+/g, ' ').trim().slice(0, maxLength)
-    if (cleaned.length < 2) continue
+    const normalized = cleanListMarker(value)
+    if (normalized.length < 2) continue
+    const cleaned = normalized.slice(0, maxLength)
     const key = cleaned.toLowerCase()
     if (seen.has(key)) continue
     seen.add(key)
@@ -40,6 +52,148 @@ export function uniqueStrings(values: unknown[], limit = 20, maxLength = 160): s
     if (output.length >= limit) break
   }
   return output
+}
+
+const QUERY_STOPWORDS = new Set([
+  'a', 'o', 'as', 'os', 'um', 'uma', 'uns', 'umas', 'de', 'da', 'do', 'das', 'dos',
+  'e', 'ou', 'mas', 'para', 'por', 'sobre', 'com', 'sem', 'que', 'como', 'mais',
+  'muito', 'muita', 'seu', 'sua', 'seus', 'suas', 'no', 'na', 'nos', 'nas', 'em',
+  'ao', 'aos', 'à', 'às', 'the', 'and', 'of', 'for', 'with', 'to', 'in', 'on',
+])
+
+function compactQueryKeywords(text: string, maxLength: number): string | null {
+  const words = cleanListMarker(text)
+    .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
+    .split(/\s+/)
+    .map((word) => word.trim())
+    .filter((word) => word.length >= 3 && !QUERY_STOPWORDS.has(word.toLowerCase()))
+  const unique: string[] = []
+  const seen = new Set<string>()
+  for (const word of words) {
+    const key = word.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    unique.push(word)
+  }
+  let result = ''
+  for (const word of unique) {
+    if (word.length > maxLength) continue
+    const next = result ? `${result} ${word}` : word
+    if (next.length > maxLength) break
+    result = next
+  }
+  return result.length >= 2 ? result : null
+}
+
+/**
+ * Quebra uma consulta longa em consultas curtas e independentes sem cortar palavras ao meio.
+ * Primeiro tenta separar por pontuação/conectivos; se uma frase ainda exceder, compacta palavras-chave.
+ */
+export function splitLongSearchQuery(
+  value: string,
+  maxLength = MAX_SEARCH_QUERY_LENGTH,
+): string[] {
+  const normalized = cleanListMarker(value)
+  if (normalized.length < 2) return []
+  if (normalized.length <= maxLength) return [normalized]
+  const results: string[] = []
+  const push = (candidate: string) => {
+    const cleaned = cleanListMarker(candidate)
+    if (cleaned.length >= 2 && cleaned.length <= maxLength) {
+      if (!results.some((item) => item.toLowerCase() === cleaned.toLowerCase())) results.push(cleaned)
+    }
+  }
+  const segments = normalized
+    .split(/\s*[.;:!?|•]+\s*|\s+-\s+/)
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length >= 2)
+  const sourceSegments = segments.length > 0 ? segments : [normalized]
+  for (const segment of sourceSegments) {
+    if (segment.length <= maxLength) {
+      push(segment)
+      continue
+    }
+    const pieces = segment
+      .split(/\s*,\s*|\s+(?:e|ou|mas|para|sobre|com)\s+/i)
+      .map((piece) => piece.trim())
+      .filter((piece) => piece.length >= 2)
+    let current = ''
+    for (const piece of pieces) {
+      if (piece.length > maxLength) {
+        if (current) {
+          push(current)
+          current = ''
+        }
+        const compact = compactQueryKeywords(piece, maxLength)
+        if (compact) push(compact)
+        continue
+      }
+      const next = current ? `${current} ${piece}` : piece
+      if (next.length <= maxLength) {
+        current = next
+      } else {
+        if (current) push(current)
+        current = piece
+      }
+    }
+    if (current) push(current)
+  }
+  if (results.length === 0) {
+    const compact = compactQueryKeywords(normalized, maxLength)
+    if (compact) results.push(compact)
+  }
+  return results
+}
+
+export function shortenSearchQuery(
+  value: unknown,
+  maxLength = MAX_SEARCH_QUERY_LENGTH,
+): string | null {
+  if (typeof value !== 'string') return null
+  const queries = splitLongSearchQuery(value, maxLength)
+  return queries[0] ?? null
+}
+
+export type QueryAdjustment = {
+  original_excerpt: string
+  original_length: number
+  generated: string[]
+}
+
+export function prepareSearchQueries(
+  values: unknown[],
+  limit = 10,
+  maxLength = MAX_SEARCH_QUERY_LENGTH,
+): { queries: string[]; adjustments: QueryAdjustment[]; dropped: string[] } {
+  const queries: string[] = []
+  const adjustments: QueryAdjustment[] = []
+  const dropped: string[] = []
+  const seen = new Set<string>()
+  for (const value of values) {
+    if (typeof value !== 'string') continue
+    const original = cleanListMarker(value)
+    if (original.length < 2) continue
+    const generated = splitLongSearchQuery(original, maxLength)
+    if (generated.length === 0) {
+      dropped.push(original.slice(0, 120))
+      continue
+    }
+    if (original.length > maxLength) {
+      adjustments.push({
+        original_excerpt: original.slice(0, 100),
+        original_length: original.length,
+        generated,
+      })
+    }
+    for (const query of generated) {
+      const key = query.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      queries.push(query)
+      if (queries.length >= limit) return { queries, adjustments, dropped }
+    }
+  }
+  return { queries, adjustments, dropped }
 }
 
 export function stringList(value: unknown, limit = 20, maxLength = 160): string[] {
@@ -595,58 +749,60 @@ export function buildRadarQueryPlan(
   format_reference_queries: string[]
   adjacent_queries: string[]
   all_queries: string[]
+  adjustments: QueryAdjustment[]
 } {
   const p = profile ?? {}
   const declared = isRecord(p.identity_declared) ? p.identity_declared : {}
-  const override = cleanText(overrideQuery, 120)
-  const primary = override || cleanText(p.main_niche, 120) || cleanText(p.niche, 120)
-  const direct = uniqueStrings(
-    [
-      ...(override ? [override] : []),
-      p.main_niche,
-      p.niche,
-      // Pilares/temas vêm antes de subnichos genéricos para diversificar as consultas.
-      ...(Array.isArray(declared.pillars) ? declared.pillars : []),
-      ...(Array.isArray(p.editorial_pillars) ? p.editorial_pillars : []),
-      ...(Array.isArray(p.potential_topics) ? p.potential_topics : []),
-      ...(Array.isArray(p.recurring_themes) ? p.recurring_themes : []),
-      ...(Array.isArray(p.subniches) ? p.subniches : []),
-      ...(Array.isArray(p.secondary_topics) ? p.secondary_topics : []),
-      ...(Array.isArray(p.direct_queries) ? p.direct_queries : []),
-      ...(Array.isArray(p.search_queries) ? p.search_queries : []),
-    ],
-    12,
-    120,
-  ).filter((query) => query.length >= 2)
-  const formatQueries = uniqueStrings(
-    [
-      ...(Array.isArray(p.format_reference_queries) ? p.format_reference_queries : []),
-      ...(Array.isArray(p.content_formats) ? p.content_formats : []).slice(0, 2),
-      ...(Array.isArray(p.narrative_types) ? p.narrative_types : []).slice(0, 1),
-    ],
-    6,
-    120,
-  ).filter((query) => query.length >= 2)
-  const adjacentQueries = uniqueStrings(
-    [
-      ...(Array.isArray(p.adjacent_market_queries) ? p.adjacent_market_queries : []),
-      ...(Array.isArray(p.adjacent_channels_and_formats)
-        ? p.adjacent_channels_and_formats
-        : []),
-    ],
-    4,
-    120,
-  ).filter((query) => query.length >= 2)
-  const all = uniqueStrings(
-    [...direct, ...formatQueries, ...adjacentQueries],
-    16,
-    120,
-  )
+  const override = prepareSearchQueries([overrideQuery], 3, MAX_SEARCH_QUERY_LENGTH)
+  const directValues = [
+    ...override.queries,
+    p.main_niche,
+    p.niche,
+    // Pilares/temas vêm antes de subnichos genéricos para diversificar as consultas.
+    ...(Array.isArray(declared.pillars) ? declared.pillars : []),
+    ...(Array.isArray(p.editorial_pillars) ? p.editorial_pillars : []),
+    ...(Array.isArray(p.potential_topics) ? p.potential_topics : []),
+    ...(Array.isArray(p.recurring_themes) ? p.recurring_themes : []),
+    ...(Array.isArray(p.subniches) ? p.subniches : []),
+    ...(Array.isArray(p.secondary_topics) ? p.secondary_topics : []),
+    ...(Array.isArray(p.direct_queries) ? p.direct_queries : []),
+    ...(Array.isArray(p.search_queries) ? p.search_queries : []),
+  ]
+  const preparedDirect = prepareSearchQueries(directValues, 16, MAX_SEARCH_QUERY_LENGTH)
+  const formatValues = [
+    ...(Array.isArray(p.format_reference_queries) ? p.format_reference_queries : []),
+    ...(Array.isArray(p.content_formats) ? p.content_formats : []).slice(0, 2),
+    ...(Array.isArray(p.narrative_types) ? p.narrative_types : []).slice(0, 1),
+  ]
+  const preparedFormat = prepareSearchQueries(formatValues, 8, MAX_SEARCH_QUERY_LENGTH)
+  const adjacentValues = [
+    ...(Array.isArray(p.adjacent_market_queries) ? p.adjacent_market_queries : []),
+    ...(Array.isArray(p.adjacent_channels_and_formats)
+      ? p.adjacent_channels_and_formats
+      : []),
+  ]
+  const preparedAdjacent = prepareSearchQueries(adjacentValues, 5, MAX_SEARCH_QUERY_LENGTH)
+  const direct = preparedDirect.queries
+  const formatQueries = preparedFormat.queries
+  const adjacentQueries = preparedAdjacent.queries
+  const all = uniqueStrings([...direct, ...formatQueries, ...adjacentQueries], 20, MAX_SEARCH_QUERY_LENGTH)
+  const primary =
+    override.queries[0] ||
+    direct[0] ||
+    formatQueries[0] ||
+    adjacentQueries[0] ||
+    'Pesquisa de mercado'
   return {
     primary_query: primary,
-    direct_queries: direct.slice(0, 5),
+    direct_queries: direct.slice(0, 6),
     format_reference_queries: formatQueries.slice(0, 3),
     adjacent_queries: adjacentQueries.slice(0, 2),
     all_queries: all,
+    adjustments: [
+      ...override.adjustments,
+      ...preparedDirect.adjustments,
+      ...preparedFormat.adjustments,
+      ...preparedAdjacent.adjustments,
+    ],
   }
 }

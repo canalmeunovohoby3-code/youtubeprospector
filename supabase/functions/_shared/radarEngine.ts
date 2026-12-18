@@ -1,6 +1,7 @@
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2'
 import { buildSystemPrompt, getAgent } from './agents.ts'
 import {
+  MAX_SEARCH_QUERY_LENGTH,
   buildRadarQueryPlan,
   cleanText,
   computeOpportunityIndicator,
@@ -14,6 +15,7 @@ import {
   performanceRank,
   relevanceRank,
   round2,
+  shortenSearchQuery,
   stringList,
   uniqueStrings,
   type AnyRecord,
@@ -565,20 +567,27 @@ async function discoverChannelIds(queries: {
   orders: string[]
 }> {
   // Orçamento controlado de busca (100 unidades cada): até 3 buscas de canais + 1 de vídeos (ou 0 com cache rico).
+  // Consultas cobrem nicho/pilar + referência de formato; a busca de vídeos usa um pilar/formato adicional para diversidade.
   const channelQueries = uniqueStrings(
     [
       ...queries.direct.slice(0, 2),
-      ...queries.format.slice(0, 1),
+      ...(queries.format[0] ? [queries.format[0]] : [queries.direct[2] ?? '']),
     ],
     3,
-    120,
+    MAX_SEARCH_QUERY_LENGTH,
   )
   const videoQueries = hasRichCache
     ? []
     : uniqueStrings(
-        [queries.direct[1] ?? queries.direct[0] ?? queries.format[0] ?? ''].filter(Boolean),
+        [
+          queries.direct[2] ??
+            queries.format[1] ??
+            queries.format[0] ??
+            queries.direct[0] ??
+            '',
+        ].filter(Boolean),
         1,
-        120,
+        MAX_SEARCH_QUERY_LENGTH,
       )
   const channelIds: string[] = []
   const seen = new Set<string>()
@@ -593,13 +602,20 @@ async function discoverChannelIds(queries: {
 
   const channelSearches = await Promise.allSettled(
     channelQueries.map(async (query) => {
+      const safeQuery = shortenSearchQuery(query, MAX_SEARCH_QUERY_LENGTH)
+      if (!safeQuery) throw new Error(`Consulta inválida ou longa demais (${query.length} caracteres)`)
+      if (safeQuery !== query) {
+        warnings.push(
+          `Consulta de canal ajustada automaticamente para respeitar 120 caracteres: "${query.slice(0, 70)}…" → "${safeQuery}"`,
+        )
+      }
       const response = await youtubeApi<YouTubeSearchResponse>('search', {
         part: 'snippet',
         type: 'channel',
-        q: query,
+        q: safeQuery,
         maxResults: '8',
       })
-      return { query, response }
+      return { query: safeQuery, response }
     }),
   )
   for (const settled of channelSearches) {
@@ -610,20 +626,29 @@ async function discoverChannelIds(queries: {
         add(item.id?.channelId ?? item.snippet?.channelId)
       }
     } else {
-      warnings.push(`Busca de canais falhou: ${sanitizeErrorMessage(settled.reason)}`.slice(0, 240))
+      warnings.push(
+        `Busca de canais falhou (${sanitizeErrorMessage(settled.reason)}).`.slice(0, 240),
+      )
     }
   }
 
   const videoSearches = await Promise.allSettled(
     videoQueries.map(async (query) => {
+      const safeQuery = shortenSearchQuery(query, MAX_SEARCH_QUERY_LENGTH)
+      if (!safeQuery) throw new Error(`Consulta inválida ou longa demais (${query.length} caracteres)`)
+      if (safeQuery !== query) {
+        warnings.push(
+          `Consulta de vídeos ajustada automaticamente para respeitar 120 caracteres: "${query.slice(0, 70)}…" → "${safeQuery}"`,
+        )
+      }
       const response = await youtubeApi<YouTubeSearchResponse>('search', {
         part: 'snippet',
         type: 'video',
-        q: query,
+        q: safeQuery,
         maxResults: '12',
         order: 'relevance',
       })
-      return { query, response }
+      return { query: safeQuery, response }
     }),
   )
   for (const settled of videoSearches) {
@@ -634,7 +659,9 @@ async function discoverChannelIds(queries: {
         add(item.snippet?.channelId)
       }
     } else {
-      warnings.push(`Busca de vídeos falhou: ${sanitizeErrorMessage(settled.reason)}`.slice(0, 240))
+      warnings.push(
+        `Busca de vídeos falhou (${sanitizeErrorMessage(settled.reason)}).`.slice(0, 240),
+      )
     }
   }
   return { channelIds, queriesUsed, warnings, orders }
@@ -776,16 +803,19 @@ async function classifyChannelsWithAI(input: {
 
 Você está na etapa de DESCOBERTA DE CANAIS do Radar de Mercado. Avalie se cada canal candidato tem relação editorial REAL com o canal analisado, usando o perfil editorial completo e os dados públicos reais coletados.
 Classificações permitidas:
-- "direct_competitor": proposta editorial, temas e público semelhantes ao canal analisado (concorrência direta).
-- "format_reference": tema/segmento diferente, mas utiliza formato narrativo, estrutura de experiência, desafio, simulação, storytelling ou abordagem que pode inspirar conteúdos originais para o canal analisado.
-- "adjacent": mercado adjacente (público ou tema vizinho) com possível valor de referência, sem ser concorrente direto nem referência clara de formato.
+- "direct_competitor": mesma proposta editorial, mesmo tipo de história/conteúdo, público semelhante e formatos compatíveis (concorrência direta real).
+- "format_reference": tema/segmento diferente, mas com uma TÉCNICA NARRATIVA OU ESTRUTURA DE CONTEÚDO CONCRETA E TRANSFERÍVEL observada nos vídeos (ex.: simulação de decisão, desafio por período com consequências, narrativa ilustrada em primeira pessoa, estudo de caso com reviravolta) que possa inspirar conteúdos originais para o canal analisado.
+- "adjacent": mercado vizinho (público ou tema parcialmente relacionado) com valor de referência moderado, sem ser concorrente direto nem referência clara de formato.
 - "irrelevant": sem relação editorial real; não deve ser recomendado.
 
 Regras obrigatórias:
-- Avalie pelo conteúdo/proposta/público/formatos, NÃO apenas por palavras no título ou descrição.
-- Não classifique automaticamente todo canal que menciona dinheiro como concorrente direto.
+- Avalie proposta editorial, público atendido, tipo de história/conteúdo, formatos, temas e audiência — NÃO palavras no título/descrição.
+- NÃO classifique como concorrente direto apenas porque o canal fala de dinheiro, trabalho, negócios ou finanças; isso só é concorrente direto se a proposta editorial, o tipo de conteúdo e o público forem equivalentes ao canal analisado.
+- NÃO classifique qualquer canal de entretenimento como referência de formato só porque "usa storytelling". Exija uma técnica/estrutura narrativa específica observável e explicável.
 - Canais de música/artistas/clipes só são relevantes se o perfil editorial do canal analisado tiver relação real com música/entretenimento musical; caso contrário, classifique como "irrelevant".
 - Um canal com milhões de inscritos não é relevante se não tiver relação editorial.
+- Em "relation_summary", dê justificativa ESPECÍFICA e convincente citando o que foi observado nos títulos/formatos/público (não use frases genéricas como "parece semelhante").
+- Em "detected_formats", descreva formatos/técnicas reais observados. Para "format_reference", explique em relation_summary qual técnica narrativa pode ser adaptada.
 - Evidências devem usar IDs reais de vídeos presentes em "sample_videos" do respectivo canal. Nunca invente canais, vídeos, métricas ou justificativas.
 - Se houver poucos dados, reduza a confiança e explique.
 - Avalie TODOS os canais candidatos e retorne exclusivamente JSON:
@@ -1052,9 +1082,11 @@ Você está na etapa de DESCOBERTA DE VÍDEOS do Radar de Mercado. Recebeu o per
 Avalie PRIMEIRO a relevância editorial de cada vídeo, de forma INDEPENDENTE das visualizações, e só depois considere o desempenho quantitativo.
 
 Dimensões:
-- RELEVÂNCIA EDITORIAL: "alta" (muito alinhado a tema/premissa/formato/público/pilares do canal analisado), "media" (alinhamento parcial útil), "baixa" (relação fraca) ou "irrelevante" (sem relação editorial; deve ser descartado).
+- RELEVÂNCIA EDITORIAL: "alta" (muito alinhado em proposta editorial, tema/premissa, formato narrativo, tipo de experiência/conteúdo, público e pilares do canal analisado), "media" (alinhamento real parcial, com conexão editorial demonstrável), "baixa" (relação superficial) ou "irrelevante" (sem relação editorial; deve ser descartado).
 - O desempenho já foi calculado à parte (performance_level e métricas); NÃO deixe milhões de visualizações aumentarem a relevância de um vídeo sem relação.
 - Um vídeo de canal pequeno pode ter relevância alta mesmo com poucas visualizações.
+- Não classifique como relevante apenas por compartilhar palavras-chave ou por ser "storytelling"/entretenimento; avalie proposta, tipo de história/conteúdo, formato narrativo e público. Um canal de entretenimento/música/games só é relevante se o perfil editorial do canal analisado realmente dialogar com esse tipo de conteúdo.
+- Em "relevance_reason" e "editorial_fit", justifique de forma específica usando os dados reais do vídeo e do perfil (não use frases genéricas).
 
 Regras obrigatórias:
 - Use somente IDs, títulos, canais e dados presentes no contexto; nunca invente vídeos, métricas ou canais.

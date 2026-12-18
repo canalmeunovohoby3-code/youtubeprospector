@@ -294,7 +294,8 @@ REGRAS OBRIGATÓRIAS:
 - Você pode propor oportunidade emergente com poucos vídeos, desde que explique a incerteza e reduza a confiança.
 - A identidade declarada do canal tem prioridade quando houver informações suficientes, sem ignorar evidências contraditórias. Respeite público, linguagem, formato, pilares e estilo.
 - Diferencie claramente os tipos de oportunidade: "tema_validado", "fora_da_curva", "tendencia_emergente", "lacuna_de_conteudo", "novo_angulo", "oportunidade_de_formato", "adaptacao".
-- A abordagem deve ser ORIGINAL: não copie título, roteiro, personagens, thumbnail ou estrutura particular dos vídeos de referência. Transforme o aprendizado de mercado em uma proposta independente.
+- A abordagem deve ser ORIGINAL: não copie título, roteiro, personagens, thumbnail ou estrutura particular dos vídeos de referência. Transforme o aprendizado de mercado em uma proposta independente. NÃO recomende ideias que sejam apenas reformulações de títulos de concorrentes.
+- Priorize ideias que combinem evidências reais do mercado + adequação ao canal + potencial de interesse do público + diferenciação editorial + viabilidade de produção.
 - Evite repetir títulos, premissas ou ângulos presentes em existing_ideas e previous_recommendations. Proponha algo novo.
 - Em cada recomendação, cite referências REAIS usando exclusivamente IDs de canais em approved_channels e IDs de vídeos em videos (campos reference_channel_ids e reference_video_ids). Toda recomendação deve ter ao menos uma referência real.
 - Avalie separadamente (alta|media|baixa): editorial_relevance, audience_interest, differentiation, production_viability, analysis_confidence.

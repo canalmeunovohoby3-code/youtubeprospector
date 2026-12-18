@@ -37,10 +37,7 @@ function fallbackProfileNiche(profile: Record<string, unknown> | null): string |
     : null
 }
 
-function planQueryForWeb(profile: Record<string, unknown> | null, fallback: string): string {
-  const plan = buildRadarQueryPlan(profile, null)
-  return plan.primary_query || plan.all_queries[0] || fallback
-}
+
 
 function sanitizeJsonSafe(value: unknown): unknown {
   if (typeof value === 'string') {
@@ -121,23 +118,14 @@ Deno.serve(async (req) => {
       )
     }
 
-    const channelContext = channelId ? await loadChannelContext(auth.client, channelId) : null
-    const profile = channelContext?.channel_profile ?? null
-    const profileNiche =
-      (typeof profile?.main_niche === 'string' && profile.main_niche) ||
-      channelContext?.niche ||
-      channelContext?.title ||
-      ''
-    const query = queryInput || profileNiche || 'Pesquisa de mercado'
     if (!queryInput && !channelId) {
       throw new HttpError(
         'Selecione um canal com perfil editorial ou informe um tema/consulta para pesquisar.',
         400,
       )
     }
-    if (query.length > 120) {
-      throw new HttpError('A consulta excede o limite de 120 caracteres.', 400)
-    }
+    const channelContext = channelId ? await loadChannelContext(auth.client, channelId) : null
+    const profile = channelContext?.channel_profile ?? null
     const queryPlan = buildRadarQueryPlan(profile, queryInput)
     if (queryPlan.all_queries.length === 0) {
       throw new HttpError(
@@ -145,6 +133,11 @@ Deno.serve(async (req) => {
         400,
       )
     }
+    const query = queryPlan.primary_query
+    const queryAdjustmentWarnings = queryPlan.adjustments.map(
+      (item) =>
+        `Consulta longa (${item.original_length} caracteres) ajustada automaticamente para consultas curtas: "${item.original_excerpt.slice(0, 70)}…" → ${item.generated.map((value) => `"${value}"`).join(', ')}`,
+    )
 
     const ownedChannels = await loadOwnedChannelIdentifiers(auth.client, auth.user.id)
     const ownYoutubeChannelIds = new Set<string>()
@@ -195,6 +188,10 @@ Deno.serve(async (req) => {
           period_days: periodDays,
           channel_size: channelSize,
           queries_planned: queryPlan.all_queries,
+          query_adjustments: queryPlan.adjustments.map((item) => ({
+            original_length: item.original_length,
+            generated: item.generated,
+          })),
           profile_generated_at: channelContext?.profile_generated_at ?? null,
         },
         status: 'running',
@@ -217,7 +214,7 @@ Deno.serve(async (req) => {
     runId = created.id as string
 
     // 1. Nova descoberta inteligente: canais primeiro, relevância editorial separada do desempenho.
-    const webQuery = queryInput || planQueryForWeb(profile, query)
+    const webQuery = queryPlan.primary_query
     const [youtube, web] = await Promise.all([
       runRadarEngine({
         client: auth.client,
@@ -245,7 +242,7 @@ Deno.serve(async (req) => {
       }),
       collectWebSources(webQuery),
     ])
-    const warnings = [...youtube.warnings]
+    const warnings = [...queryAdjustmentWarnings, ...youtube.warnings]
     if (web.warning) warnings.push(web.warning)
     const videos = youtube.videos
     const channels = youtube.channels
@@ -266,6 +263,10 @@ Deno.serve(async (req) => {
       criteria: youtube.criteria,
       search_orders: youtube.search_orders,
       queries_used: youtube.queries_used,
+      query_adjustments: queryPlan.adjustments.map((item) => ({
+        original_length: item.original_length,
+        generated: item.generated,
+      })),
       channel_id: channelId,
       channel_profile_used: Boolean(profile),
       channels,
