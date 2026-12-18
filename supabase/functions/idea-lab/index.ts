@@ -138,6 +138,50 @@ function normalizeReferenceAnalysis(raw: unknown) {
   }
 }
 
+function salvageIdeaObjects(content: string): { ideas: Record<string, unknown>[] } | null {
+  const keyIndex = content.indexOf('"ideas"')
+  const arrayStart = keyIndex >= 0 ? content.indexOf('[', keyIndex) : content.indexOf('[')
+  if (arrayStart < 0) return null
+  const ideas: Record<string, unknown>[] = []
+  let depth = 0
+  let objectStart = -1
+  let inString = false
+  let escaped = false
+  for (let index = arrayStart + 1; index < content.length; index += 1) {
+    const char = content[index]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (char === '\\') escaped = true
+      else if (char === '"') inString = false
+      continue
+    }
+    if (char === '"') {
+      inString = true
+      continue
+    }
+    if (char === '{') {
+      if (depth === 0) objectStart = index
+      depth += 1
+    } else if (char === '}') {
+      depth -= 1
+      if (depth === 0 && objectStart >= 0) {
+        try {
+          const parsed = JSON.parse(content.slice(objectStart, index + 1)) as unknown
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            ideas.push(parsed as Record<string, unknown>)
+          }
+        } catch {
+          // ignora objeto incompleto
+        }
+        objectStart = -1
+      }
+    } else if (char === ']' && depth === 0) {
+      break
+    }
+  }
+  return ideas.length > 0 ? { ideas } : null
+}
+
 async function resolveTargetChannelId(
   client: SupabaseClient,
   requestedChannelIdRaw: string,
@@ -282,34 +326,65 @@ Deno.serve(async (req) => {
         )
       }
 
-      const systemPrompt = `${buildSystemPrompt(getAgent('idea-generator'), 'json')}
+      let lastError = ''
+      let parsed: Record<string, unknown> | null = null
+      let result: Awaited<ReturnType<typeof deepseekChat>> | null = null
+      for (const compact of [false, true]) {
+        const ideaLimit = compact ? Math.min(limit, 2) : limit
+        const compactRule = compact
+          ? 'Seja EXTREMAMENTE conciso: cada campo textual com no máximo 1 frase curta e liste no máximo 2 ideias.'
+          : 'Seja conciso (no máximo 2 frases por campo textual).'
+        const systemPrompt = `${buildSystemPrompt(getAgent('idea-generator'), 'json')}
 
 Você está gerando ideias no Laboratório de Ideias do YouTube Prospector.
-Produza no máximo ${limit} ideias no schema JSON:
+Produza no máximo ${ideaLimit} ideias no schema JSON:
 ${IDEA_SCHEMA}
 "potential_score" deve ser um número inteiro de 0 a 100 (estimativa baseada apenas nas evidências reais fornecidas; use valores menores quando os dados forem insuficientes).
-Seja conciso (no máximo 2 frases por campo textual).`
-
-      const result = await deepseekChat({
-        messages: [
-          { role: 'system', content: systemPrompt },
-          {
-            role: 'user',
-            content: buildContextPrompt({
-              topic: topicRaw || null,
-              channel,
-              research,
-              competitors,
-              existing_ideas: existingIdeas,
-            }),
-          },
-        ],
-        responseFormat: 'json',
-        temperature: 0.6,
-        maxTokens: 3000,
-      })
-
-      const parsed = parseModelJsonObject(result.content)
+${compactRule}`
+        const attemptResult = await deepseekChat({
+          messages: [
+            { role: 'system', content: systemPrompt },
+            {
+              role: 'user',
+              content: buildContextPrompt({
+                topic: topicRaw || null,
+                channel,
+                research: compact ? research.slice(0, 2) : research,
+                competitors: compact ? competitors.slice(0, 2) : competitors,
+                existing_ideas: compact ? existingIdeas.slice(0, 4) : existingIdeas,
+              }),
+            },
+          ],
+          responseFormat: 'json',
+          temperature: compact ? 0.4 : 0.6,
+          maxTokens: 8192,
+        })
+        let attemptParsed: Record<string, unknown> | null = null
+        try {
+          attemptParsed = parseModelJsonObject(attemptResult.content)
+        } catch {
+          attemptParsed = salvageIdeaObjects(attemptResult.content)
+        }
+        const attemptList = attemptParsed
+          ? Array.isArray(attemptParsed.ideas)
+            ? attemptParsed.ideas
+            : Array.isArray(attemptParsed.items)
+              ? attemptParsed.items
+              : []
+          : []
+        if (attemptParsed && attemptList.length > 0) {
+          parsed = { ...attemptParsed, ideas: attemptList }
+          result = attemptResult
+          break
+        }
+        lastError = `finish_reason=${attemptResult.finishReason ?? 'desconhecido'}, caracteres=${attemptResult.content.length}`
+      }
+      if (!parsed || !result) {
+        throw new HttpError(
+          `A resposta do DeepSeek não pôde ser interpretada como JSON válido (${lastError || 'resposta vazia'}).`,
+          502,
+        )
+      }
       const rawIdeas = Array.isArray(parsed.ideas)
         ? parsed.ideas.filter(
             (item): item is Record<string, unknown> =>
@@ -565,6 +640,7 @@ Seja objetivo: textos curtos, exceto development_summary que pode ter até 4 fra
       const referenceTitleKey = normalizeTitleKey(referenceTitle)
       let parsed: Record<string, unknown> | null = null
       let result: Awaited<ReturnType<typeof deepseekChat>> | null = null
+      let lastParseError = ''
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const retryNote =
           attempt > 0
@@ -580,16 +656,14 @@ Seja objetivo: textos curtos, exceto development_summary que pode ter até 4 fra
           ],
           responseFormat: 'json',
           temperature: 0.7,
-          maxTokens: 4500,
+          maxTokens: 6500,
         })
         let attemptParsed: Record<string, unknown>
         try {
           attemptParsed = parseModelJsonObject(attemptResult.content)
         } catch {
-          throw new HttpError(
-            `A resposta do DeepSeek não pôde ser interpretada como JSON válido (finish_reason=${attemptResult.finishReason ?? 'desconhecido'}, caracteres=${attemptResult.content.length}).`,
-            502,
-          )
+          lastParseError = `finish_reason=${attemptResult.finishReason ?? 'desconhecido'}, caracteres=${attemptResult.content.length}`
+          continue
         }
         const attemptTitle = cleanText(attemptParsed.title, 220)
         if (attemptTitle && normalizeTitleKey(attemptTitle) !== referenceTitleKey) {
@@ -599,8 +673,14 @@ Seja objetivo: textos curtos, exceto development_summary que pode ter até 4 fra
         }
       }
       if (!parsed || !result) {
+        if (lastParseError) {
+          throw new HttpError(
+            `A resposta do DeepSeek não pôde ser interpretada como JSON válido (${lastParseError}).`,
+            502,
+          )
+        }
         throw new HttpError(
-          'A IA não gerou um título original diferente da referência. Tente novamente.',
+          'A IA não gerou um título original diferente da referência/ideias existentes. Tente novamente.',
           502,
         )
       }
@@ -817,6 +897,7 @@ REGRAS OBRIGATÓRIAS:
 
       let parsed: Record<string, unknown> | null = null
       let result: Awaited<ReturnType<typeof deepseekChat>> | null = null
+      let lastParseError = ''
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const retryNote =
           attempt > 0
@@ -832,16 +913,14 @@ REGRAS OBRIGATÓRIAS:
           ],
           responseFormat: 'json',
           temperature: 0.65,
-          maxTokens: 4200,
+          maxTokens: 6500,
         })
         let attemptParsed: Record<string, unknown>
         try {
           attemptParsed = parseModelJsonObject(attemptResult.content)
         } catch {
-          throw new HttpError(
-            `A resposta do DeepSeek não pôde ser interpretada como JSON válido (finish_reason=${attemptResult.finishReason ?? 'desconhecido'}, caracteres=${attemptResult.content.length}).`,
-            502,
-          )
+          lastParseError = `finish_reason=${attemptResult.finishReason ?? 'desconhecido'}, caracteres=${attemptResult.content.length}`
+          continue
         }
         const attemptTitle = cleanText(attemptParsed.title, 220) || recommendedTitle
         if (attemptTitle && !existingTitleKeys.has(normalizeTitleKey(attemptTitle))) {
@@ -851,8 +930,14 @@ REGRAS OBRIGATÓRIAS:
         }
       }
       if (!parsed || !result) {
+        if (lastParseError) {
+          throw new HttpError(
+            `A resposta do DeepSeek não pôde ser interpretada como JSON válido (${lastParseError}).`,
+            502,
+          )
+        }
         throw new HttpError(
-          'A IA não gerou um título diferente das ideias existentes. Tente novamente.',
+          'A IA não gerou um título original diferente da referência/ideias existentes. Tente novamente.',
           502,
         )
       }
@@ -1026,10 +1111,18 @@ Retorne exclusivamente JSON com:
         ],
         responseFormat: 'json',
         temperature: 0.4,
-        maxTokens: 3200,
+        maxTokens: 5000,
       })
 
-      const parsed = parseModelJsonObject(result.content)
+      let parsed: Record<string, unknown>
+      try {
+        parsed = parseModelJsonObject(result.content)
+      } catch {
+        throw new HttpError(
+          `A resposta do DeepSeek não pôde ser interpretada como JSON válido (finish_reason=${result.finishReason ?? 'desconhecido'}, caracteres=${result.content.length}).`,
+          502,
+        )
+      }
       const analysis = normalizeAnalysis(parsed)
       const mergedAnalysis: Record<string, unknown> = { ...previousAnalysis }
       for (const [key, value] of Object.entries(analysis)) {

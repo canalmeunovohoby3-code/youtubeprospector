@@ -578,19 +578,15 @@ async function discoverChannelIds(queries: {
     3,
     MAX_SEARCH_QUERY_LENGTH,
   )
-  const videoQueries = hasRichCache
-    ? []
-    : uniqueStrings(
-        [
-          queries.direct[2] ??
-            queries.format[1] ??
-            queries.format[0] ??
-            queries.direct[0] ??
-            '',
-        ].filter(Boolean),
-        1,
-        MAX_SEARCH_QUERY_LENGTH,
-      )
+  const channelQuerySet = new Set(channelQueries)
+  const videoQueryCandidate = hasRichCache
+    ? ''
+    : queries.format[0]
+      ? queries.direct[2] ?? queries.direct[3] ?? queries.format[1] ?? ''
+      : queries.direct[3] ?? queries.format[1] ?? queries.direct[0] ?? ''
+  const videoQueries = videoQueryCandidate && !channelQuerySet.has(videoQueryCandidate)
+    ? uniqueStrings([videoQueryCandidate], 1, MAX_SEARCH_QUERY_LENGTH)
+    : []
   const channelIds: string[] = []
   const seen = new Set<string>()
   const queriesUsed: string[] = []

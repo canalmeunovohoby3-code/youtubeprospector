@@ -19,21 +19,61 @@ export function textList(value: unknown, limit = 20, maxLength = 160): string[] 
   return stringList(value, limit, maxLength)
 }
 
-export function parseModelJsonObject(content: string, label = 'DeepSeek'): Record<string, unknown> {
-  let text = content.trim()
-  const fenced = text.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i)
-  if (fenced) text = fenced[1].trim()
-  try {
-    const parsed = JSON.parse(text) as unknown
-    if (isObject(parsed)) return parsed
-  } catch {
-    // tenta extrair o primeiro objeto
+function extractBalancedJson(text: string): string | null {
+  const start = text.search(/[\[\{]/)
+  if (start < 0) return null
+  const open = text[start]
+  const close = open === '{' ? '}' : ']'
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (char === '\\') escaped = true
+      else if (char === '"') inString = false
+      continue
+    }
+    if (char === '"') {
+      inString = true
+      continue
+    }
+    if (char === open) depth += 1
+    else if (char === close) {
+      depth -= 1
+      if (depth === 0) return text.slice(start, index + 1)
+    }
   }
-  const start = text.indexOf('{')
-  const end = text.lastIndexOf('}')
-  if (start >= 0 && end > start) {
+  return null
+}
+
+export function parseModelJsonObject(content: string, label = 'DeepSeek'): Record<string, unknown> {
+  let text = content.replace(/^\uFEFF/, '').trim()
+  text = text.replace(/```(?:json)?/gi, '').trim()
+  const candidates: string[] = [text]
+  const extracted = extractBalancedJson(text)
+  if (extracted && extracted !== text) candidates.push(extracted)
+  const withoutTrailingCommas = text.replace(/,\s*([}\]])/g, '$1')
+  if (withoutTrailingCommas !== text) candidates.push(withoutTrailingCommas)
+  const extractedNoTrailing = extracted ? extracted.replace(/,\s*([}\]])/g, '$1') : null
+  if (extractedNoTrailing && !candidates.includes(extractedNoTrailing)) {
+    candidates.push(extractedNoTrailing)
+  }
+  for (const candidate of candidates) {
     try {
-      const parsed = JSON.parse(text.slice(start, end + 1)) as unknown
+      const parsed = JSON.parse(candidate) as unknown
+      if (isObject(parsed)) return parsed
+      if (Array.isArray(parsed)) return { items: parsed }
+    } catch {
+      // tenta próxima estratégia
+    }
+  }
+  const firstBrace = text.indexOf('{')
+  const balancedFromFirst = firstBrace >= 0 ? extractBalancedJson(text.slice(firstBrace)) : null
+  if (balancedFromFirst) {
+    try {
+      const parsed = JSON.parse(balancedFromFirst) as unknown
       if (isObject(parsed)) return parsed
     } catch {
       // cai no erro abaixo
@@ -88,6 +128,7 @@ export type ChannelContext = {
   channel_profile?: Record<string, unknown> | null
   segment?: Record<string, unknown> | null
   profile_generated_at?: string | null
+  profile_source?: 'map' | 'fallback' | null
 }
 
 export async function loadLatestChannelProfile(
@@ -177,6 +218,7 @@ export async function loadChannelContext(
       channel_profile: null,
       segment: null,
       profile_generated_at: null,
+      profile_source: null,
     }
   }
   const { data: channel, error } = await client
@@ -194,6 +236,49 @@ export async function loadChannelContext(
     .maybeSingle()
   const latestProfile = await loadLatestChannelProfile(client, channelId)
   const declaredIdentity = buildDeclaredIdentity(channel, settings)
+  const fallbackProfile = {
+    schema_version: 0,
+    derived_from_channel_settings: true,
+    main_niche:
+      (typeof channel.niche === 'string' && channel.niche) ||
+      (typeof channel.title === 'string' ? channel.title : '') ||
+      '',
+    niche:
+      (typeof channel.niche === 'string' && channel.niche) ||
+      (typeof channel.title === 'string' ? channel.title : '') ||
+      '',
+    subniches: [],
+    editorial_pillars: declaredIdentity.pillars,
+    content_formats: [],
+    narrative_visual_characteristics: [],
+    editorial_identity:
+      declaredIdentity.concept ||
+      (typeof channel.description === 'string' ? channel.description : '') ||
+      '',
+    audience: declaredIdentity.audience ? [declaredIdentity.audience] : [],
+    identity_inferred: {
+      main_segment:
+        (typeof channel.niche === 'string' && channel.niche) ||
+        (typeof channel.title === 'string' ? channel.title : null),
+      niche:
+        (typeof channel.niche === 'string' && channel.niche) ||
+        (typeof channel.title === 'string' ? channel.title : null),
+      subniches: [],
+      editorial_concept: declaredIdentity.concept || null,
+      proposal: declaredIdentity.proposal || null,
+      audience: declaredIdentity.audience ? [declaredIdentity.audience] : [],
+      language: declaredIdentity.language || 'pt-BR',
+      market_region: null,
+    },
+    identity_observed: {
+      note: 'Perfil básico derivado das configurações/descrição cadastradas (sem Mapa de Mercado salvo).',
+    },
+    confidence: declaredIdentity.has_declared_input ? 'media' : 'baixa',
+    confidence_reason:
+      'Perfil básico derivado das configurações, nicho e descrição do canal; ainda sem análise completa dos vídeos pelo Mapa de Mercado.',
+    limitations: ['Gere o Mapa de Mercado do canal para enriquecer o perfil com evidências dos vídeos.'],
+    generated_at: null,
+  }
   const baseProfile =
     latestProfile?.profile ??
     (latestProfile?.segment
@@ -208,11 +293,13 @@ export async function loadChannelContext(
           confidence: latestProfile.segment.confidence ?? 'media',
           confidence_reason: latestProfile.segment.confidence_reason ?? null,
         }
-      : {})
-  const channelProfile =
-    latestProfile || Object.keys(baseProfile).length > 0
-      ? normalizeEditorialProfile(baseProfile, channel, settings, latestProfile?.segment ?? null)
-      : null
+      : fallbackProfile)
+  const channelProfile = normalizeEditorialProfile(
+    baseProfile,
+    channel,
+    settings,
+    latestProfile?.segment ?? null,
+  )
 
   return {
     channel_id: channel.id as string,
@@ -227,9 +314,7 @@ export async function loadChannelContext(
     language: (settings?.language as string | undefined) || 'pt-BR',
     audience: (settings?.target_audience as string | null | undefined) ?? null,
     tone: (settings?.tone as string | null | undefined) ?? null,
-    pillars: Array.isArray(settings?.content_pillars)
-      ? (settings.content_pillars as string[])
-      : [],
+    pillars: declaredIdentity.pillars,
     duration_minutes:
       typeof settings?.target_duration_minutes === 'number'
         ? (settings.target_duration_minutes as number)
@@ -241,6 +326,7 @@ export async function loadChannelContext(
     channel_profile: channelProfile,
     segment: latestProfile?.segment ?? null,
     profile_generated_at: latestProfile?.generated_at ?? null,
+    profile_source: latestProfile ? 'map' : 'fallback',
   }
 }
 

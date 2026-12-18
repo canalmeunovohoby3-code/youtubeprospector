@@ -592,7 +592,7 @@ export function ResearchSection() {
           <ClearModuleButton
             label="Limpar pesquisas"
             dialogTitle="Limpar histórico de pesquisas?"
-            dialogDescription="Todos os mapas de mercado, radares, resultados, recomendações e histórico de pesquisas serão apagados permanentemente. Ideias já criadas são preservadas (sem vínculo com a pesquisa). Esta ação não pode ser desfeita."
+            dialogDescription="Os radares, resultados, recomendações e mapas antigos serão apagados permanentemente. O perfil editorial mais recente de cada canal (último Mapa de Mercado) é preservado para continuar orientando o Radar. Ideias já criadas são preservadas. Esta ação não pode ser desfeita."
             confirmLabel="Apagar pesquisas"
             disabled={previewMode || loading || runs.length === 0}
             disabledTitle={previewMode ? 'Disponível com sessão autenticada' : 'Nenhuma pesquisa para limpar'}

@@ -359,6 +359,7 @@ Deno.serve(async (req) => {
         deepseek_model: model,
         queries_attempted: youtube.queries_used.length,
         auto_profile: Boolean(profile),
+        profile_source: channelContext?.profile_source ?? null,
         profile_niche: fallbackProfileNiche(profile),
         profile_confidence: typeof profile?.confidence === 'string' ? profile.confidence : null,
         video_format: videoFormat,

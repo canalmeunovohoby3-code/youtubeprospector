@@ -494,11 +494,32 @@ export type DeclaredIdentity = {
   has_declared_input: boolean
 }
 
+function parseDeclaredPillars(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const parts: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string') continue
+    const segments = item
+      .replace(/\*\*/g, '')
+      .replace(/\r/g, '')
+      .split(/\n+|(?=\s+\d+[.)]\s+)|(?=\s*[-•]\s+)/)
+    for (const segment of segments) {
+      const cleaned = cleanListMarker(segment)
+        .replace(/^\d+[.)]\s*/, '')
+        .replace(/\s*[—–-]\s*/g, ' — ')
+        .replace(/\s+/g, ' ')
+        .trim()
+      if (cleaned.length >= 2) parts.push(cleaned.slice(0, 180))
+    }
+  }
+  return uniqueStrings(parts, 12, 180)
+}
+
 export function buildDeclaredIdentity(
   channelRow: AnyRecord | null | undefined,
   settings: AnyRecord | null | undefined,
 ): DeclaredIdentity {
-  const pillars = stringList(settings?.content_pillars, 12, 140)
+  const pillars = parseDeclaredPillars(settings?.content_pillars)
   const notes = cleanText(settings?.notes, 1600)
   const audience = cleanText(settings?.target_audience, 600)
   const tone = cleanText(settings?.tone, 300)
