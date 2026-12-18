@@ -22,6 +22,7 @@ import {
   listMonitors,
   updateMonitor,
 } from '@/services/supabase/monitors'
+import { listVideoMonitors, type VideoMonitorWithMetrics } from '@/services/supabase/radarMonitoring'
 import { listChannelSnapshots } from '@/services/supabase/snapshots'
 import type { ChannelMonitor, ChannelSnapshot, MonitorWithChannel } from '@/types/domain'
 import { parseSnapshot } from '@/types/insights'
@@ -30,6 +31,7 @@ type MonitorQueryData = {
   monitors: MonitorWithChannel[]
   channels: ChannelLite[]
   snapshots: ChannelSnapshot[]
+  videoMonitors: VideoMonitorWithMetrics[]
 }
 
 const frequencies = Object.keys(monitorFrequencyMeta) as ChannelMonitor['frequency'][]
@@ -39,13 +41,14 @@ export function MonitoringSection() {
   const toast = useToast()
   const { data, loading, error, reload } = useQuery<MonitorQueryData>(
     async () => {
-      if (previewMode) return { monitors: [], channels: [], snapshots: [] }
-      const [monitors, channels, snapshots] = await Promise.all([
+      if (previewMode) return { monitors: [], channels: [], snapshots: [], videoMonitors: [] }
+      const [monitors, channels, snapshots, videoMonitors] = await Promise.all([
         listMonitors(),
         listChannelsLite(),
         listChannelSnapshots(),
+        listVideoMonitors(),
       ])
-      return { monitors, channels, snapshots }
+      return { monitors, channels, snapshots, videoMonitors }
     },
     [previewMode],
   )
@@ -61,6 +64,7 @@ export function MonitoringSection() {
   const monitors = data?.monitors ?? []
   const channels = data?.channels ?? []
   const snapshots = data?.snapshots ?? []
+  const videoMonitors = data?.videoMonitors ?? []
   const monitoredChannelIds = new Set(monitors.map((monitor) => monitor.channel_id))
   const availableChannels = channels.filter((channel) => !monitoredChannelIds.has(channel.id))
 
@@ -264,6 +268,77 @@ export function MonitoringSection() {
             </form>
           )}
           {formError ? <p className="mt-3 text-sm text-danger">{formError}</p> : null}
+        </CardContent>
+      </Card>
+
+      <Card className="p-5">
+        <CardHeader className="p-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <CardTitle>Vídeos monitorados automaticamente (Radar)</CardTitle>
+            <Badge tone="neutral">{videoMonitors.length}</Badge>
+          </div>
+          <CardDescription>
+            Vídeos fora da curva selecionados pelo Radar recebem um snapshot inicial. VPH 24h e
+            aceleração aparecem quando há histórico suficiente de snapshots. A atualização periódica
+            depende do agendamento seguro configurado no Supabase (radar-monitor).
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="mt-4 p-0">
+          {videoMonitors.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-line px-4 py-5 text-center text-xs leading-relaxed text-muted">
+              Nenhum vídeo monitorado ainda. Execute uma pesquisa no Radar para registrar os vídeos
+              encontrados e iniciar o histórico de views.
+            </p>
+          ) : (
+            <div className="grid gap-2.5 md:grid-cols-2">
+              {videoMonitors.slice(0, 8).map((monitor) => (
+                <div key={monitor.id} className="flex gap-3 rounded-xl border border-line bg-abyss-900/40 p-3">
+                  {monitor.thumbnail_url ? (
+                    <a
+                      href={`https://www.youtube.com/watch?v=${monitor.youtube_video_id}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="shrink-0"
+                    >
+                      <img
+                        src={monitor.thumbnail_url}
+                        alt=""
+                        loading="lazy"
+                        className="h-14 w-24 rounded-lg border border-line object-cover"
+                      />
+                    </a>
+                  ) : null}
+                  <div className="min-w-0 flex-1">
+                    <a
+                      href={`https://www.youtube.com/watch?v=${monitor.youtube_video_id}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="line-clamp-2 text-xs leading-snug font-medium text-ink-soft hover:text-brand-200"
+                    >
+                      {monitor.video_title ?? monitor.youtube_video_id}
+                    </a>
+                    <p className="mt-0.5 text-[11px] text-muted">
+                      {monitor.channel_title ?? 'Canal'}
+                      {monitor.latest_views !== null
+                        ? ` · ${monitor.latest_views.toLocaleString('pt-BR')} views`
+                        : ''}
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-faint">
+                      {monitor.snapshots_count} snapshot(s)
+                      {monitor.vph_24h !== null ? ` · VPH 24h ${monitor.vph_24h.toLocaleString('pt-BR')}` : ' · VPH 24h indisponível'}
+                      {monitor.acceleration !== null ? ` · aceleração ${monitor.acceleration.toLocaleString('pt-BR')}×` : ''}
+                      {monitor.latest_captured_at ? ` · atualizado em ${formatDateTime(monitor.latest_captured_at)}` : ''}
+                    </p>
+                    {monitor.status !== 'active' ? (
+                      <Badge tone={monitor.status === 'error' ? 'warning' : 'neutral'} className="mt-1">
+                        {monitor.status}
+                      </Badge>
+                    ) : null}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </CardContent>
       </Card>
 

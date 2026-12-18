@@ -10,6 +10,7 @@ import {
   sanitizeErrorMessage,
 } from '../_shared/http.ts'
 import { logOperation } from '../_shared/operationLog.ts'
+import { seedVideoMonitoring } from '../_shared/radarMonitoring.ts'
 import { getAdminClientOrNull } from '../_shared/secrets.ts'
 import { youtubeApi } from '../_shared/youtube.ts'
 import { runYouTubeAnalyticsCheck } from '../_shared/youtubeOAuth.ts'
@@ -484,6 +485,29 @@ Deno.serve(async (req) => {
       .from('channel_monitors')
       .update({ last_checked_at: now, updated_at: now })
       .eq('id', monitorId)
+
+    // Mantém histórico normalizado por vídeo para cálculo de VPH/crescimento.
+    await seedVideoMonitoring(
+      auth.client,
+      auth.user.id,
+      null,
+      evaluatedVideos.map((rawVideo) => {
+        const video = rawVideo as Record<string, unknown>
+        return {
+          video_id: String(video.video_id),
+          channel_id: youtubeChannelId,
+          channel_title: typeof snippet.title === 'string' ? snippet.title : (channel.title as string),
+          title: typeof video.title === 'string' ? video.title : null,
+          thumbnail_url: typeof video.thumbnail_url === 'string' ? video.thumbnail_url : null,
+          published_at: typeof video.published_at === 'string' ? video.published_at : null,
+          duration_seconds: typeof video.duration_seconds === 'number' ? video.duration_seconds : null,
+          view_count: typeof video.view_count === 'number' ? video.view_count : null,
+          like_count: typeof video.like_count === 'number' ? video.like_count : null,
+          comment_count: typeof video.comment_count === 'number' ? video.comment_count : null,
+          subscriber_count: subscriberCount,
+        }
+      }),
+    )
 
     await logOperation(auth.client, {
       userId: auth.user.id,

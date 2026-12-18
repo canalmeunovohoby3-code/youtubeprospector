@@ -116,6 +116,11 @@ function normalizeReferenceAnalysis(raw: unknown) {
       differential: '',
       performance_hypothesis: '',
       market_opportunity: '',
+      title_structure: '',
+      thumbnail_promise: '',
+      narrative_format: '',
+      audience_connection: '',
+      learning_without_copy: '',
     }
   }
   return {
@@ -125,6 +130,11 @@ function normalizeReferenceAnalysis(raw: unknown) {
     differential: cleanText(raw.differential, 800),
     performance_hypothesis: cleanText(raw.performance_hypothesis, 1000),
     market_opportunity: cleanText(raw.market_opportunity, 1000),
+    title_structure: cleanText(raw.title_structure, 800),
+    thumbnail_promise: cleanText(raw.thumbnail_promise, 800),
+    narrative_format: cleanText(raw.narrative_format, 800),
+    audience_connection: cleanText(raw.audience_connection, 800),
+    learning_without_copy: cleanText(raw.learning_without_copy, 1000),
   }
 }
 
@@ -450,6 +460,11 @@ Seja conciso (no máximo 2 frases por campo textual).`
         video_age_days: cleanNumber(rawVideo.video_age_days),
         outlier: rawVideo.outlier === true,
         outlier_reasons: cleanStringList(rawVideo.outlier_reasons, 6, 400),
+        performance_level: cleanText(rawVideo.performance_level, 40) || null,
+        relevance: cleanText(rawVideo.relevance, 20) || null,
+        relevance_reason: cleanText(rawVideo.relevance_reason, 600) || null,
+        editorial_fit: cleanText(rawVideo.editorial_fit, 600) || null,
+        reference_type: cleanText(rawVideo.reference_type, 40) || null,
         niche: cleanText(rawVideo.niche, 160) || null,
         subniche: cleanText(rawVideo.subniche, 160) || null,
         strengths: cleanStringList(rawVideo.strengths, 4, 200),
@@ -492,7 +507,16 @@ IDENTIDADE DO CANAL:
 
 DADOS REAIS:
 - Use somente dados reais do contexto. Nunca invente métricas, canais, vídeos ou fontes.
-- A análise da referência deve explicar: premissa central, conceito, necessidade/curiosidade/emoção despertada, diferencial do assunto, elementos que podem explicar o desempenho e oportunidade de mercado.
+- Investigue a referência em profundidade:
+  * qual é a ideia central do vídeo;
+  * qual problema, desejo, curiosidade ou experiência ele explora;
+  * o que torna o tema interessante;
+  * qual é a estrutura do título (ex.: pergunta, contraste, número, promessa, alerta);
+  * qual é a proposta da thumbnail — se não houver descrição visual acessível, infira apenas como hipótese a partir do título/descrição e deixe claro que é hipótese, sem inventar elementos visuais;
+  * qual é o formato narrativo e a estrutura de conteúdo;
+  * qual diferencial pode explicar o desempenho (use outlier_reasons, performance_level, views/inscritos, views por dia, duração, descrição);
+  * como o vídeo se relaciona com o público do meu canal;
+  * o que podemos aprender estrategicamente sem copiar conteúdo, título, thumbnail, personagens ou estrutura específica.
 - Retorne exclusivamente JSON com o schema:
 {
   "title": "título provisório original",
@@ -520,7 +544,12 @@ DADOS REAIS:
     "need_emotion": "necessidade, curiosidade ou emoção despertada",
     "differential": "diferencial do assunto",
     "performance_hypothesis": "elementos que podem explicar o desempenho",
-    "market_opportunity": "oportunidade de mercado aproveitável"
+    "market_opportunity": "oportunidade de mercado aproveitável",
+    "title_structure": "estrutura/padrão do título observado ou hipótese",
+    "thumbnail_promise": "promessa da thumbnail (hipótese se não houver dados visuais disponíveis)",
+    "narrative_format": "formato e estrutura narrativa do vídeo",
+    "audience_connection": "relação do vídeo com o público do meu canal",
+    "learning_without_copy": "aprendizado estratégico que pode ser adaptado sem copiar"
   }
 }
 Seja objetivo: textos curtos, exceto development_summary que pode ter até 4 frases. "potential_score" inteiro de 0 a 100.`

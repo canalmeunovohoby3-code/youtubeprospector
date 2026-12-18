@@ -718,6 +718,36 @@ export function IdeasSection() {
                               <p className="text-muted">{analysis.reference_analysis.market_opportunity}</p>
                             </div>
                           ) : null}
+                          {analysis.reference_analysis.title_structure ? (
+                            <div>
+                              <p className="text-[10px] tracking-wide text-faint uppercase">Estrutura do título</p>
+                              <p className="text-muted">{analysis.reference_analysis.title_structure}</p>
+                            </div>
+                          ) : null}
+                          {analysis.reference_analysis.thumbnail_promise ? (
+                            <div>
+                              <p className="text-[10px] tracking-wide text-faint uppercase">Proposta da thumbnail</p>
+                              <p className="text-muted">{analysis.reference_analysis.thumbnail_promise}</p>
+                            </div>
+                          ) : null}
+                          {analysis.reference_analysis.narrative_format ? (
+                            <div>
+                              <p className="text-[10px] tracking-wide text-faint uppercase">Formato narrativo</p>
+                              <p className="text-muted">{analysis.reference_analysis.narrative_format}</p>
+                            </div>
+                          ) : null}
+                          {analysis.reference_analysis.audience_connection ? (
+                            <div>
+                              <p className="text-[10px] tracking-wide text-faint uppercase">Relação com o público do canal</p>
+                              <p className="text-muted">{analysis.reference_analysis.audience_connection}</p>
+                            </div>
+                          ) : null}
+                          {analysis.reference_analysis.learning_without_copy ? (
+                            <div className="sm:col-span-2">
+                              <p className="text-[10px] tracking-wide text-faint uppercase">Aprendizado sem copiar</p>
+                              <p className="text-muted">{analysis.reference_analysis.learning_without_copy}</p>
+                            </div>
+                          ) : null}
                         </div>
                       </details>
                     ) : null}

@@ -28,6 +28,11 @@ export type IdeaReferenceAnalysisView = {
   differential: string
   performance_hypothesis: string
   market_opportunity: string
+  title_structure: string
+  thumbnail_promise: string
+  narrative_format: string
+  audience_connection: string
+  learning_without_copy: string
 }
 
 export type IdeaRecommendationChannelRefView = {
@@ -156,6 +161,11 @@ function parseReferenceAnalysis(value: unknown): IdeaReferenceAnalysisView | nul
     differential: text(value.differential),
     performance_hypothesis: text(value.performance_hypothesis),
     market_opportunity: text(value.market_opportunity),
+    title_structure: text(value.title_structure),
+    thumbnail_promise: text(value.thumbnail_promise),
+    narrative_format: text(value.narrative_format),
+    audience_connection: text(value.audience_connection),
+    learning_without_copy: text(value.learning_without_copy),
   }
   return Object.values(result).some(Boolean) ? result : null
 }

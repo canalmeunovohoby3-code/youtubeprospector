@@ -443,6 +443,97 @@ export interface Database {
         }
         Relationships: []
       }
+      video_monitors: {
+        Row: {
+          id: string
+          user_id: string
+          channel_id: string
+          channel_title: string | null
+          youtube_video_id: string
+          video_title: string | null
+          thumbnail_url: string | null
+          published_at: string | null
+          duration_seconds: number | null
+          research_run_id: string | null
+          status: 'active' | 'paused' | 'completed' | 'error'
+          first_seen_at: string
+          last_checked_at: string | null
+          next_check_at: string | null
+          last_error: string | null
+          error_count: number
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          user_id?: string
+          channel_id: string
+          channel_title?: string | null
+          youtube_video_id: string
+          video_title?: string | null
+          thumbnail_url?: string | null
+          published_at?: string | null
+          duration_seconds?: number | null
+          research_run_id?: string | null
+          status?: 'active' | 'paused' | 'completed' | 'error'
+          first_seen_at?: string
+          last_checked_at?: string | null
+          next_check_at?: string | null
+          last_error?: string | null
+          error_count?: number
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          channel_title?: string | null
+          video_title?: string | null
+          thumbnail_url?: string | null
+          published_at?: string | null
+          duration_seconds?: number | null
+          research_run_id?: string | null
+          status?: 'active' | 'paused' | 'completed' | 'error'
+          last_checked_at?: string | null
+          next_check_at?: string | null
+          last_error?: string | null
+          error_count?: number
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      video_snapshots: {
+        Row: {
+          id: string
+          video_monitor_id: string
+          user_id: string
+          youtube_video_id: string
+          views: number | null
+          likes: number | null
+          comments: number | null
+          channel_subscribers: number | null
+          captured_at: string
+          raw_data: Json | null
+        }
+        Insert: {
+          id?: string
+          video_monitor_id: string
+          user_id?: string
+          youtube_video_id: string
+          views?: number | null
+          likes?: number | null
+          comments?: number | null
+          channel_subscribers?: number | null
+          captured_at?: string
+          raw_data?: Json | null
+        }
+        Update: {
+          views?: number | null
+          likes?: number | null
+          comments?: number | null
+          channel_subscribers?: number | null
+          raw_data?: Json | null
+        }
+        Relationships: []
+      }
       channel_snapshots: {
         Row: {
           id: string

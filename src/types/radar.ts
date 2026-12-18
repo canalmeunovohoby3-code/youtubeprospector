@@ -114,6 +114,24 @@ export type RadarVideo = {
   data_origin: string
   cached_at: string | null
   ai_interpretation: boolean
+  outlier_status: RadarOutlierStatus
+  outlier_band: string
+  outlier_multiplier: number | null
+  baseline_median_views: number | null
+  baseline_sample_size: number
+  baseline_confidence: 'alta' | 'media' | 'insuficiente'
+  baseline_type: string | null
+  outlier_age_adjusted: number | null
+  maturity_index: number | null
+  projected_30d_views: number | null
+  vph_24h: number | null
+  vph_48h: number | null
+  views_gained_24h: number | null
+  acceleration: number | null
+  snapshots_count: number
+  last_snapshot_at: string | null
+  opportunity_score: number | null
+  performance_score: number | null
 }
 
 export type RadarWebSource = {
@@ -221,6 +239,45 @@ export type RadarRecommendation = {
   }
 }
 
+export type RadarOutlierStatus =
+  | 'outlier_confirmado'
+  | 'oportunidade_promissoria'
+  | 'dados_insuficientes'
+
+export type RadarFunnelStep = {
+  step: string
+  label: string
+  remaining: number
+  excluded: number
+}
+
+export type RadarTrendItem = {
+  phrase: string
+  ngram_size: number
+  occurrences: number
+  outlier_occurrences: number
+  channel_diversity: number
+  outlier_lift: number | null
+  outlier_rate: number | null
+  recency_ratio: number
+  current_period_count: number
+  previous_period_count: number
+  temporal_growth: number | null
+  median_outlier_multiplier: number | null
+  trend_score: number
+  status: string
+  reason: string
+}
+
+export type RadarTrendsResult = {
+  trends: RadarTrendItem[]
+  total_videos: number
+  total_outliers: number
+  base_outlier_rate: number
+  temporal_evidence_available: boolean
+  limitations: string[]
+}
+
 export type RadarRecommendationStatus =
   | 'ok'
   | 'insufficient_data'
@@ -250,8 +307,20 @@ export type RadarResult = {
     video_format: string | null
     period_days: number | null
     channel_size: string | null
+    min_views: number | null
+    max_views: number | null
+    min_vsr: number | null
+    min_outlier_multiplier: number | null
+    require_confident_baseline: boolean
+    min_subscribers: number | null
+    max_subscribers: number | null
     query_override: string | null
   }
+  funnel: {
+    steps: RadarFunnelStep[]
+    exclusions: Record<string, number>
+  } | null
+  trends: RadarTrendsResult | null
   recommendations: RadarRecommendation[]
   recommendation_status: RadarRecommendationStatus
   recommendation_note: string | null
@@ -486,6 +555,34 @@ function parseVideo(value: unknown): RadarVideo | null {
     data_origin: asString(value.data_origin, 'youtube_data_api_v3'),
     cached_at: typeof value.cached_at === 'string' ? value.cached_at : null,
     ai_interpretation: asBoolean(value.ai_interpretation),
+    outlier_status:
+      value.outlier_status === 'outlier_confirmado' ||
+      value.outlier_status === 'oportunidade_promissoria'
+        ? value.outlier_status
+        : asBoolean(value.outlier)
+          ? 'outlier_confirmado'
+          : 'dados_insuficientes',
+    outlier_band: asString(value.outlier_band),
+    outlier_multiplier:
+      asNumber(value.outlier_multiplier) ?? asNumber(value.performance_vs_channel_sample),
+    baseline_median_views: asNumber(value.baseline_median_views),
+    baseline_sample_size: asNumber(value.baseline_sample_size) ?? asNumber(value.channel_sample_size) ?? 0,
+    baseline_confidence:
+      value.baseline_confidence === 'alta' || value.baseline_confidence === 'media'
+        ? value.baseline_confidence
+        : 'insuficiente',
+    baseline_type: typeof value.baseline_type === 'string' ? value.baseline_type : null,
+    outlier_age_adjusted: asNumber(value.outlier_age_adjusted),
+    maturity_index: asNumber(value.maturity_index),
+    projected_30d_views: asNumber(value.projected_30d_views),
+    vph_24h: asNumber(value.vph_24h),
+    vph_48h: asNumber(value.vph_48h),
+    views_gained_24h: asNumber(value.views_gained_24h),
+    acceleration: asNumber(value.acceleration),
+    snapshots_count: asNumber(value.snapshots_count) ?? 0,
+    last_snapshot_at: typeof value.last_snapshot_at === 'string' ? value.last_snapshot_at : null,
+    opportunity_score: asNumber(value.opportunity_score),
+    performance_score: asNumber(value.performance_score),
   }
 }
 
@@ -660,6 +757,59 @@ export function parseRadarResult(value: Json | null): RadarResult | null {
   }
   const cacheRaw = isObject(value.cache) ? value.cache : {}
   const filtersRaw = isObject(value.filters_applied) ? value.filters_applied : {}
+  const funnelRaw = isObject(value.funnel) ? value.funnel : null
+  const funnel = funnelRaw
+    ? {
+        steps: objectArray(funnelRaw.steps)
+          .filter(isObject)
+          .map((step) => ({
+            step: asString(step.step),
+            label: asString(step.label),
+            remaining: asNumber(step.remaining) ?? 0,
+            excluded: asNumber(step.excluded) ?? 0,
+          })),
+        exclusions: (() => {
+          const out: Record<string, number> = {}
+          if (isObject(funnelRaw.exclusions)) {
+            for (const [key, item] of Object.entries(funnelRaw.exclusions)) {
+              const num = asNumber(item)
+              if (num !== null) out[key] = num
+            }
+          }
+          return out
+        })(),
+      }
+    : null
+  const trendsRaw = isObject(value.trends) ? value.trends : null
+  const trends = trendsRaw
+    ? {
+        trends: objectArray(trendsRaw.trends)
+          .filter(isObject)
+          .map((item) => ({
+            phrase: asString(item.phrase),
+            ngram_size: asNumber(item.ngram_size) ?? 1,
+            occurrences: asNumber(item.occurrences) ?? 0,
+            outlier_occurrences: asNumber(item.outlier_occurrences) ?? 0,
+            channel_diversity: asNumber(item.channel_diversity) ?? 0,
+            outlier_lift: asNumber(item.outlier_lift),
+            outlier_rate: asNumber(item.outlier_rate),
+            recency_ratio: asNumber(item.recency_ratio) ?? 0,
+            current_period_count: asNumber(item.current_period_count) ?? 0,
+            previous_period_count: asNumber(item.previous_period_count) ?? 0,
+            temporal_growth: asNumber(item.temporal_growth),
+            median_outlier_multiplier: asNumber(item.median_outlier_multiplier),
+            trend_score: asNumber(item.trend_score) ?? 0,
+            status: asString(item.status),
+            reason: asString(item.reason),
+          }))
+          .filter((item) => item.phrase.length > 0),
+        total_videos: asNumber(trendsRaw.total_videos) ?? 0,
+        total_outliers: asNumber(trendsRaw.total_outliers) ?? 0,
+        base_outlier_rate: asNumber(trendsRaw.base_outlier_rate) ?? 0,
+        temporal_evidence_available: asBoolean(trendsRaw.temporal_evidence_available),
+        limitations: asStringArray(trendsRaw.limitations, 6),
+      }
+    : null
   const recommendations = objectArray(value.recommendations)
     .map(parseRecommendation)
     .filter((item): item is RadarRecommendation => item !== null)
@@ -699,8 +849,17 @@ export function parseRadarResult(value: Json | null): RadarResult | null {
       video_format: typeof filtersRaw.video_format === 'string' ? filtersRaw.video_format : null,
       period_days: asNumber(filtersRaw.period_days),
       channel_size: typeof filtersRaw.channel_size === 'string' ? filtersRaw.channel_size : null,
+      min_views: asNumber(filtersRaw.min_views),
+      max_views: asNumber(filtersRaw.max_views),
+      min_vsr: asNumber(filtersRaw.min_vsr),
+      min_outlier_multiplier: asNumber(filtersRaw.min_outlier_multiplier),
+      require_confident_baseline: asBoolean(filtersRaw.require_confident_baseline),
+      min_subscribers: asNumber(filtersRaw.min_subscribers),
+      max_subscribers: asNumber(filtersRaw.max_subscribers),
       query_override: typeof filtersRaw.query_override === 'string' ? filtersRaw.query_override : null,
     },
+    funnel,
+    trends,
     recommendations,
     recommendation_status: recommendationStatus,
     recommendation_note:

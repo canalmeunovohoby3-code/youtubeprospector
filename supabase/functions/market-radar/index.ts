@@ -22,6 +22,7 @@ import {
 } from '../_shared/marketRadar.ts'
 import { logOperation } from '../_shared/operationLog.ts'
 import { runRadarEngine } from '../_shared/radarEngine.ts'
+import { seedVideoMonitoring } from '../_shared/radarMonitoring.ts'
 import {
   loadChannelContext,
   loadOwnedChannelIdentifiers,
@@ -110,6 +111,31 @@ Deno.serve(async (req) => {
       typeof body.channel_size === 'string' && body.channel_size.trim()
         ? body.channel_size.trim()
         : null
+    const parseOptionalViews = (raw: unknown, label: string): number | null => {
+      if (raw === null || raw === undefined || raw === '') return null
+      const value = typeof raw === 'number' ? raw : Number(String(raw).trim())
+      if (!Number.isFinite(value) || value < 0) {
+        throw new HttpError(`${label} inválidas. Informe um número maior ou igual a zero.`, 400)
+      }
+      return Math.round(value)
+    }
+    const minViews = parseOptionalViews(body.min_views, 'Visualizações mínimas')
+    const maxViews = parseOptionalViews(body.max_views, 'Visualizações máximas')
+    const minVsr = parseOptionalViews(body.min_vsr, 'VSR mínimo')
+    const minOutlierMultiplier = parseOptionalViews(body.min_outlier_multiplier, 'Multiplicador de outlier mínimo')
+    const minSubscribers = parseOptionalViews(body.min_subscribers, 'Inscritos mínimos')
+    const maxSubscribers = parseOptionalViews(body.max_subscribers, 'Inscritos máximos')
+    const requireConfidentBaseline = body.require_confident_baseline === true
+    const effectiveMinViews = Math.max(OUTLIER_CRITERIA.min_views, minViews ?? OUTLIER_CRITERIA.min_views)
+    if (maxViews !== null && maxViews < effectiveMinViews) {
+      throw new HttpError(
+        `As visualizações máximas (${maxViews.toLocaleString('pt-BR')}) devem ser maiores ou iguais ao mínimo aplicado (${effectiveMinViews.toLocaleString('pt-BR')}).`,
+        400,
+      )
+    }
+    if (minSubscribers !== null && maxSubscribers !== null && maxSubscribers < minSubscribers) {
+      throw new HttpError('Os inscritos máximos devem ser maiores ou iguais aos inscritos mínimos.', 400)
+    }
 
     if (!isRadarKind(kind)) {
       throw new HttpError(
@@ -187,6 +213,13 @@ Deno.serve(async (req) => {
           video_format: videoFormat,
           period_days: periodDays,
           channel_size: channelSize,
+          min_views: effectiveMinViews,
+          max_views: maxViews,
+          min_vsr: minVsr,
+          min_outlier_multiplier: minOutlierMultiplier,
+          require_confident_baseline: requireConfidentBaseline,
+          min_subscribers: minSubscribers,
+          max_subscribers: maxSubscribers,
           queries_planned: queryPlan.all_queries,
           query_adjustments: queryPlan.adjustments.map((item) => ({
             original_length: item.original_length,
@@ -239,22 +272,49 @@ Deno.serve(async (req) => {
         videoFormat,
         periodDays,
         channelSize,
+        minViews: effectiveMinViews,
+        maxViews,
+        minVsr,
+        minOutlierMultiplier,
+        requireConfidentBaseline,
+        minSubscribers,
+        maxSubscribers,
       }),
       collectWebSources(webQuery),
     ])
-    const warnings = [...queryAdjustmentWarnings, ...youtube.warnings]
-    if (web.warning) warnings.push(web.warning)
     const videos = youtube.videos
     const channels = youtube.channels
     const analysis = youtube.analysis
     const model = youtube.model
     const usage = youtube.usage
     const hasRelevantData = videos.length > 0 || channels.length > 0
-    const noResults = !hasRelevantData
+    const noResults = videos.length === 0
     const outliers = youtube.outliers
     const directCompetitors = channels.filter((channel) => channel.classification === 'direct_competitor')
     const formatReferences = channels.filter((channel) => channel.classification === 'format_reference')
     const adjacentChannels = channels.filter((channel) => channel.classification === 'adjacent')
+    // Registra snapshot inicial e watchlist dos vídeos finais para histórico de crescimento.
+    const monitorSeed = await seedVideoMonitoring(
+      auth.client,
+      auth.user.id,
+      runId,
+      videos.map((video) => ({
+        video_id: video.video_id,
+        channel_id: video.channel_id,
+        channel_title: video.channel_title,
+        title: video.title,
+        thumbnail_url: video.thumbnail_url,
+        published_at: video.published_at,
+        duration_seconds: video.duration_seconds,
+        view_count: video.view_count,
+        like_count: video.like_count,
+        comment_count: video.comment_count,
+        subscriber_count: video.subscriber_count,
+      })),
+    )
+    const warnings = [...queryAdjustmentWarnings, ...youtube.warnings]
+    if (web.warning) warnings.push(web.warning)
+    if (monitorSeed.warning) warnings.push(monitorSeed.warning)
     const recommendations = youtube.recommendations
     const recommendationStatus = youtube.recommendation_status
     const resultPayload = {
@@ -286,6 +346,8 @@ Deno.serve(async (req) => {
       recommendation_generated_at: youtube.recommendation_generated_at,
       recommendation_history_used: youtube.recommendation_history_used,
       recommendation_model: youtube.recommendation_model,
+      funnel: youtube.funnel,
+      trends: youtube.trends,
       sources_summary: {
         youtube_videos: videos.length,
         youtube_channels: channels.length,
@@ -302,6 +364,16 @@ Deno.serve(async (req) => {
         video_format: videoFormat,
         period_days: periodDays,
         channel_size: channelSize,
+        min_views: effectiveMinViews,
+        max_views: maxViews,
+        min_vsr: minVsr,
+        min_outlier_multiplier: minOutlierMultiplier,
+        require_confident_baseline: requireConfidentBaseline,
+        min_subscribers: minSubscribers,
+        max_subscribers: maxSubscribers,
+        trends_count: youtube.trends.trends.length,
+        video_monitors_seeded: monitorSeed.monitors,
+        initial_snapshots_saved: monitorSeed.snapshots,
         cache_used: youtube.cache.used,
         recommendations_count: recommendations.length,
         recommendation_status: recommendationStatus,

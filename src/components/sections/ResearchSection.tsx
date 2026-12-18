@@ -75,6 +75,13 @@ export function ResearchSection() {
   const [radarVideoFormat, setRadarVideoFormat] = useState<'long' | 'short' | 'any'>('long')
   const [radarPeriod, setRadarPeriod] = useState('any')
   const [radarChannelSize, setRadarChannelSize] = useState('all')
+  const [radarMinViews, setRadarMinViews] = useState('5000')
+  const [radarMaxViews, setRadarMaxViews] = useState('')
+  const [radarMinVsr, setRadarMinVsr] = useState('')
+  const [radarMinMultiplier, setRadarMinMultiplier] = useState('')
+  const [radarMinSubscribers, setRadarMinSubscribers] = useState('')
+  const [radarMaxSubscribers, setRadarMaxSubscribers] = useState('')
+  const [radarRequireConfidentBaseline, setRadarRequireConfidentBaseline] = useState(false)
   const [running, setRunning] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -145,8 +152,46 @@ export function ResearchSection() {
     const cleanQuery = query.trim()
     if (cleanQuery.length < 2 && !selectedRadarChannelId) {
       setSubmitError(
-        'Informe um nicho, subnicho ou palavra-chave com pelo menos 2 caracteres ou selecione um canal para identificar o nicho automaticamente.',
+        'Selecione um canal para usar o perfil editorial ou informe um tema/consulta com pelo menos 2 caracteres.',
       )
+      return
+    }
+    const minViewsValue = radarMinViews.trim() === '' ? null : Number(radarMinViews)
+    const maxViewsValue = radarMaxViews.trim() === '' ? null : Number(radarMaxViews)
+    if (minViewsValue !== null && (!Number.isFinite(minViewsValue) || minViewsValue < 0)) {
+      setSubmitError('Informe um número válido (maior ou igual a zero) para visualizações mínimas.')
+      return
+    }
+    if (maxViewsValue !== null && (!Number.isFinite(maxViewsValue) || maxViewsValue < 0)) {
+      setSubmitError('Informe um número válido (maior ou igual a zero) para visualizações máximas.')
+      return
+    }
+    const effectiveMinViews = Math.max(5000, minViewsValue ?? 5000)
+    if (maxViewsValue !== null && maxViewsValue < effectiveMinViews) {
+      setSubmitError(
+        `As visualizações máximas (${maxViewsValue.toLocaleString('pt-BR')}) devem ser maiores ou iguais ao mínimo aplicado (${effectiveMinViews.toLocaleString('pt-BR')}).`,
+      )
+      return
+    }
+    const parseOptional = (raw: string): number | null => (raw.trim() === '' ? null : Number(raw))
+    const minVsrValue = parseOptional(radarMinVsr)
+    const minMultiplierValue = parseOptional(radarMinMultiplier)
+    const minSubsValue = parseOptional(radarMinSubscribers)
+    const maxSubsValue = parseOptional(radarMaxSubscribers)
+    const optionalChecks: Array<[number | null, string]> = [
+      [minVsrValue, 'VSR mínimo'],
+      [minMultiplierValue, 'multiplicador mínimo'],
+      [minSubsValue, 'inscritos mínimos'],
+      [maxSubsValue, 'inscritos máximos'],
+    ]
+    for (const [value, label] of optionalChecks) {
+      if (value !== null && (!Number.isFinite(value) || value < 0)) {
+        setSubmitError(`Informe um número válido (maior ou igual a zero) para ${label}.`)
+        return
+      }
+    }
+    if (minSubsValue !== null && maxSubsValue !== null && maxSubsValue < minSubsValue) {
+      setSubmitError('Os inscritos máximos devem ser maiores ou iguais aos inscritos mínimos.')
       return
     }
     setRunning(true)
@@ -158,6 +203,13 @@ export function ResearchSection() {
         video_format: radarVideoFormat,
         period_days: radarPeriod === 'any' ? null : Number(radarPeriod),
         channel_size: radarChannelSize === 'all' ? null : radarChannelSize,
+        min_views: effectiveMinViews,
+        max_views: maxViewsValue,
+        min_vsr: minVsrValue,
+        min_outlier_multiplier: minMultiplierValue,
+        require_confident_baseline: radarRequireConfidentBaseline,
+        min_subscribers: minSubsValue,
+        max_subscribers: maxSubsValue,
       })
       setSelectedId(run.id)
       setFilter('all')
@@ -362,7 +414,7 @@ export function ResearchSection() {
               Pesquisar
             </Button>
           </div>
-          <div className="grid gap-3 sm:grid-cols-3 lg:max-w-3xl">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <Field label="Formato" htmlFor="radar-video-format">
               <Select
                 id="radar-video-format"
@@ -403,20 +455,108 @@ export function ResearchSection() {
                 <option value="crescendo">Em crescimento</option>
               </Select>
             </Field>
+            <Field label="Visualizações mínimas" htmlFor="radar-min-views" hint="mínimo aplicado: 5.000">
+              <Input
+                id="radar-min-views"
+                type="number"
+                min={5000}
+                step={1000}
+                value={radarMinViews}
+                onChange={(event) => setRadarMinViews(event.target.value)}
+                placeholder="5000"
+                disabled={previewMode || running}
+              />
+            </Field>
+            <Field label="Visualizações máximas" htmlFor="radar-max-views" hint="opcional">
+              <Input
+                id="radar-max-views"
+                type="number"
+                min={0}
+                step={1000}
+                value={radarMaxViews}
+                onChange={(event) => setRadarMaxViews(event.target.value)}
+                placeholder="Sem limite"
+                disabled={previewMode || running}
+              />
+            </Field>
           </div>
+          <details className="rounded-xl border border-line bg-abyss-900/30">
+            <summary className="cursor-pointer list-none px-3 py-2 text-[11px] font-medium text-ink-soft">
+              Filtros avançados (VSR, multiplicador de outlier e inscritos)
+            </summary>
+            <div className="grid gap-3 border-t border-line/70 p-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Field label="VSR mínimo" htmlFor="radar-min-vsr">
+                <Input
+                  id="radar-min-vsr"
+                  type="number"
+                  min={0}
+                  step={0.5}
+                  value={radarMinVsr}
+                  onChange={(event) => setRadarMinVsr(event.target.value)}
+                  placeholder="Ex.: 3"
+                  disabled={previewMode || running}
+                />
+              </Field>
+              <Field label="Multiplicador mínimo" htmlFor="radar-min-multiplier">
+                <Input
+                  id="radar-min-multiplier"
+                  type="number"
+                  min={0}
+                  step={0.5}
+                  value={radarMinMultiplier}
+                  onChange={(event) => setRadarMinMultiplier(event.target.value)}
+                  placeholder="Ex.: 2"
+                  disabled={previewMode || running}
+                />
+              </Field>
+              <Field label="Inscritos mínimos" htmlFor="radar-min-subscribers">
+                <Input
+                  id="radar-min-subscribers"
+                  type="number"
+                  min={0}
+                  step={1000}
+                  value={radarMinSubscribers}
+                  onChange={(event) => setRadarMinSubscribers(event.target.value)}
+                  placeholder="Sem mínimo"
+                  disabled={previewMode || running}
+                />
+              </Field>
+              <Field label="Inscritos máximos" htmlFor="radar-max-subscribers">
+                <Input
+                  id="radar-max-subscribers"
+                  type="number"
+                  min={0}
+                  step={1000}
+                  value={radarMaxSubscribers}
+                  onChange={(event) => setRadarMaxSubscribers(event.target.value)}
+                  placeholder="Sem máximo"
+                  disabled={previewMode || running}
+                />
+              </Field>
+              <label className="flex items-center gap-2 text-[11px] text-ink-soft sm:col-span-2">
+                <input
+                  type="checkbox"
+                  checked={radarRequireConfidentBaseline}
+                  onChange={(event) => setRadarRequireConfidentBaseline(event.target.checked)}
+                  disabled={previewMode || running}
+                />
+                Somente oportunidades com baseline confiável (≥ 3 vídeos anteriores)
+              </label>
+            </div>
+          </details>
           <p className="text-[11px] leading-relaxed text-faint">
-            Controles opcionais de refinamento. O Radar usa o perfil editorial salvo do canal (identidade
-            declarada + observada + inferida), exclui o próprio canal pelos IDs reais e não repete a
-            análise do canal a cada pesquisa. Para atualizar o perfil, gere novamente o Mapa de Mercado.
+            O Radar retorna somente vídeos fora da curva no próprio canal (ou oportunidades promissórias
+            sem baseline suficiente), acima do mínimo de visualizações e dentro do perfil editorial.
+            Selecione um vídeo para enviá-lo ao Laboratório de Ideias.
           </p>
 
           {running ? (
             <div className="flex items-start gap-2.5 rounded-xl border border-brand-400/20 bg-brand-500/[0.06] px-3.5 py-3 text-xs leading-relaxed text-ink-soft">
               <Spinner className="mt-0.5 shrink-0" />
               <span>
-                Etapas: perfil editorial → plano de consultas → descoberta e triagem de canais →
-                análise dos vídeos dos canais aprovados → relevância editorial + desempenho →
-                oportunidades. Isso pode levar alguns segundos.
+                Etapas: perfil editorial → consultas → canais relevantes → análise do histórico dos
+                canais → seleção de vídeos fora da curva acima do mínimo de visualizações. Isso pode
+                levar alguns segundos.
               </span>
             </div>
           ) : null}

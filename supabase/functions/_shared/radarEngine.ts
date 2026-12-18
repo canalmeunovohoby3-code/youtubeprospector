@@ -23,6 +23,15 @@ import {
   type RadarVideoFormat,
   type RelevanceLevel,
 } from './channelIntelligence.ts'
+import {
+  MIN_VIEWS_FLOOR,
+  computeKeywordTrends,
+  computeOpportunityMetrics,
+  computeOpportunityScore,
+  performanceLevelFromBand,
+  type OpportunityMetrics,
+  type SnapshotPoint,
+} from './youtubeMetrics.ts'
 import { deepseekChat } from './deepseek.ts'
 import { HttpError, sanitizeErrorMessage } from './http.ts'
 import {
@@ -33,11 +42,7 @@ import {
   type RadarKind,
   type RadarVideo,
 } from './marketRadar.ts'
-import {
-  generateOpportunityRecommendations,
-  type RadarRecommendation,
-  type RecommendationStatus,
-} from './recommendationEngine.ts'
+import type { RadarRecommendation, RecommendationStatus } from './recommendationEngine.ts'
 import { parseModelJsonObject } from './studioHelpers.ts'
 import { youtubeApi } from './youtube.ts'
 
@@ -148,6 +153,8 @@ type EnrichedChannel = RadarChannel & {
 type EvaluatedCandidate = RadarVideo & {
   _channel: EnrichedChannel
   _baseline_source: RadarVideo['channel_baseline_source']
+  _metrics: OpportunityMetrics
+  _raw: RawVideo
 }
 
 export type RadarEngineOptions = {
@@ -161,6 +168,13 @@ export type RadarEngineOptions = {
   videoFormat: RadarVideoFormat
   periodDays: number | null
   channelSize: string | null
+  minViews: number | null
+  maxViews: number | null
+  minVsr: number | null
+  minOutlierMultiplier: number | null
+  requireConfidentBaseline: boolean
+  minSubscribers: number | null
+  maxSubscribers: number | null
 }
 
 export type RadarEngineResult = {
@@ -188,6 +202,11 @@ export type RadarEngineResult = {
   recommendation_generated_at: string | null
   recommendation_history_used: number
   recommendation_model: string | null
+  funnel: {
+    steps: Array<{ step: string; label: string; remaining: number; excluded: number }>
+    exclusions: Record<string, number>
+  }
+  trends: ReturnType<typeof computeKeywordTrends>
   model: string | null
   usage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | null
 }
@@ -269,67 +288,32 @@ function mapRawVideo(item: YouTubeVideoItem, fallbackChannel?: { id: string; tit
 function buildBaseVideo(
   video: RawVideo,
   channel: EnrichedChannel,
+  snapshots: SnapshotPoint[] = [],
+  minViews: number = MIN_VIEWS_FLOOR,
 ): EvaluatedCandidate {
-  const subscribers = channel.subscriber_count
-  const views = video.view_count
-  const videoAge = ageDaysFromDate(video.published_at)
-  const viewsPerDay = views !== null && videoAge !== null ? round2(views / Math.max(1, videoAge)) : null
-  const viewsPerSubscriber =
-    views !== null && subscribers !== null && subscribers > 0 ? round2(views / subscribers) : null
-  const currentFormat = videoFormatOf(video as unknown as AnyRecord)
-  const baselineValues = channel.uploads
-    .filter((other) => {
-      if (other.video_id === video.video_id) return false
-      if (typeof other.view_count !== 'number') return false
-      const otherFormat = videoFormatOf(other as unknown as AnyRecord)
-      if (currentFormat === 'unknown' || otherFormat === 'unknown') return true
-      return otherFormat === currentFormat
-    })
-    .map((other) => other.view_count as number)
-  const baselineMedian = baselineValues.length > 0 ? median(baselineValues) : null
-  const performanceVsChannel =
-    views !== null && baselineMedian !== null && baselineMedian > 0
-      ? round2(views / baselineMedian)
-      : null
-  const reasons: string[] = []
-  if (views !== null && views >= OUTLIER_CRITERIA.min_views) {
-    if (viewsPerSubscriber !== null && viewsPerSubscriber >= OUTLIER_CRITERIA.min_views_per_subscriber) {
-      reasons.push(
-        `views/inscritos = ${viewsPerSubscriber.toLocaleString('pt-BR')}× (≥ ${OUTLIER_CRITERIA.min_views_per_subscriber}×; inscritos públicos: ${subscribers?.toLocaleString('pt-BR')})`,
-      )
-    }
-    if (
-      performanceVsChannel !== null &&
-      performanceVsChannel >= OUTLIER_CRITERIA.min_multiplier_vs_channel_sample
-    ) {
-      reasons.push(
-        `${performanceVsChannel.toLocaleString('pt-BR')}× a mediana de uploads recentes do próprio canal (${baselineValues.length} vídeo(s); ≥ ${OUTLIER_CRITERIA.min_multiplier_vs_channel_sample}×)`,
-      )
-    }
-    if (
-      videoAge !== null &&
-      videoAge <= OUTLIER_CRITERIA.recent_video_days &&
-      viewsPerDay !== null &&
-      viewsPerDay >= OUTLIER_CRITERIA.recent_min_views_per_day &&
-      ((performanceVsChannel !== null && performanceVsChannel >= 1.5) ||
-        (viewsPerSubscriber !== null && viewsPerSubscriber >= 2))
-    ) {
-      reasons.push(
-        `Vídeo recente (${videoAge} dia(s)) com ${Math.round(viewsPerDay).toLocaleString('pt-BR')} visualizações/dia e tração acima do padrão do canal`,
-      )
-    }
-  }
-  const outlier = reasons.length > 0
-  let performanceLevel: PerformanceLevel = 'dados_insuficientes'
-  if (views !== null && (performanceVsChannel !== null || viewsPerSubscriber !== null)) {
-    const perf = performanceVsChannel ?? 0
-    const vps = viewsPerSubscriber ?? 0
-    if (perf >= 3 || vps >= 5 || (outlier && perf >= 2.5)) performanceLevel = 'excepcional'
-    else if (outlier || perf >= 1.5 || vps >= 3) performanceLevel = 'acima_do_habitual'
-    else if (perf >= 0.6 || vps >= 1) performanceLevel = 'dentro_do_padrao'
-    else performanceLevel = 'abaixo_do_habitual'
-  }
-  const isSmall = subscribers !== null && subscribers <= OUTLIER_CRITERIA.small_channel_max_subscribers
+  const subscriptions = channel.subscriber_count
+  const uploadInputs = channel.uploads.map((upload) => ({
+    video_id: upload.video_id,
+    title: upload.title,
+    view_count: upload.view_count,
+    published_at: upload.published_at,
+    duration_seconds: upload.duration_seconds,
+  }))
+  const metrics = computeOpportunityMetrics({
+    video_id: video.video_id,
+    title: video.title,
+    view_count: video.view_count,
+    subscriber_count: subscriptions,
+    hidden_subscriber_count: channel.hidden_subscriber_count,
+    published_at: video.published_at,
+    duration_seconds: video.duration_seconds,
+    channel_uploads: uploadInputs,
+    snapshots,
+    minViews,
+  })
+  const baseline = metrics.baseline_used
+  const isConfirmed = metrics.outlier_status === 'outlier_confirmado'
+  const isSmall = subscriptions !== null && subscriptions <= OUTLIER_CRITERIA.small_channel_max_subscribers
   return {
     video_id: video.video_id,
     title: video.title,
@@ -337,43 +321,61 @@ function buildBaseVideo(
     channel_id: video.channel_id,
     channel_title: channel.title || video.channel_title,
     channel_url: channel.url,
-    subscriber_count: subscribers,
+    subscriber_count: subscriptions,
     hidden_subscriber_count: channel.hidden_subscriber_count,
     published_at: video.published_at,
     thumbnail_url: video.thumbnail_url,
-    view_count: views,
+    view_count: video.view_count,
     like_count: video.like_count,
     comment_count: video.comment_count,
     duration_seconds: video.duration_seconds,
     description: video.description,
-    views_per_subscriber: viewsPerSubscriber,
-    performance_vs_channel_sample: performanceVsChannel,
-    channel_sample_size: baselineValues.length,
-    channel_baseline_source: baselineValues.length > 0 ? 'channel_uploads' : 'none',
+    views_per_subscriber: metrics.vsr,
+    performance_vs_channel_sample: metrics.outlier_multiplier,
+    channel_sample_size: baseline.baseline_sample_size,
+    channel_baseline_source: baseline.baseline_type !== 'none' ? 'channel_uploads' : 'none',
     channel_age_days: channel.channel_age_days,
     channel_video_count: channel.video_count,
     channel_stage: channel.channel_stage,
     growth_status: channel.growth_status,
     growth_multiplier: channel.growth_multiplier,
-    video_age_days: videoAge,
-    views_per_day: viewsPerDay,
+    video_age_days: metrics.age_days,
+    views_per_day: metrics.views_per_day,
     opportunity_indicator: 'baixa',
     niche: '',
     subniche: '',
     strengths: [],
     attention_reason: '',
-    outlier,
-    outlier_reasons: reasons,
+    outlier: isConfirmed,
+    outlier_reasons: metrics.outlier_reasons,
+    outlier_status: metrics.outlier_status,
+    outlier_band: metrics.outlier_band,
+    outlier_multiplier: metrics.outlier_multiplier,
+    baseline_median_views: baseline.baseline_median_views,
+    baseline_sample_size: baseline.baseline_sample_size,
+    baseline_confidence: metrics.baseline_confidence,
+    baseline_type: baseline.baseline_type,
+    outlier_age_adjusted: metrics.outlier_age_adjusted,
+    maturity_index: metrics.maturity_index,
+    projected_30d_views: metrics.projected_30d_views,
+    vph_24h: metrics.velocity.vph_24h,
+    vph_48h: metrics.velocity.vph_48h,
+    views_gained_24h: metrics.velocity.views_gained_24h,
+    acceleration: metrics.velocity.acceleration,
+    snapshots_count: metrics.velocity.snapshots_count,
+    last_snapshot_at: metrics.velocity.last_snapshot_at,
     is_small_channel: isSmall,
     source: 'youtube_data_api_v3',
     category_id: video.category_id,
     video_format: videoFormatOf({ ...video, duration_seconds: video.duration_seconds }),
     reference_type: channel.reference_type,
-    performance_level: performanceLevel,
+    performance_level: metrics.performance_level,
     data_origin: 'youtube_data_api_v3',
     ai_interpretation: false,
     _channel: channel,
-    _baseline_source: baselineValues.length > 0 ? 'channel_uploads' : 'none',
+    _baseline_source: baseline.baseline_type !== 'none' ? 'channel_uploads' : 'none',
+    _metrics: metrics,
+    _raw: video,
   }
 }
 
@@ -955,41 +957,82 @@ Regras obrigatórias:
   return { assessments, model: result.model, usage: result.usage }
 }
 
-function selectCandidateVideos(channels: EnrichedChannel[], options: {
+function statusOrder(status: string | undefined): number {
+  if (status === 'outlier_confirmado') return 3
+  if (status === 'oportunidade_promissoria') return 2
+  return 1
+}
+
+function candidateSortScore(video: EvaluatedCandidate): number {
+  const recency = video.video_age_days === null ? 0.8 : video.video_age_days <= 90 ? 1.2 : video.video_age_days <= 365 ? 1 : 0.85
+  const relative = Math.max(video.outlier_multiplier ?? 0, (video.views_per_subscriber ?? 0) / 3)
+  return statusOrder(video.outlier_status) * 100 + relative * recency * 10 + (video.performance_score ?? 0) / 10
+}
+
+async function selectCandidateVideos(channels: EnrichedChannel[], options: {
+  client: SupabaseClient
   ownIds: Set<string>
   videoFormat: RadarVideoFormat
   periodDays: number | null
   channelSize: string | null
-}): {
+  minViews: number
+  maxViews: number | null
+  minVsr: number | null
+  minOutlierMultiplier: number | null
+  requireConfidentBaseline: boolean
+  minSubscribers: number | null
+  maxSubscribers: number | null
+}): Promise<{
   candidates: EvaluatedCandidate[]
   exclusions: Record<string, number>
   warnings: string[]
-} {
+  stats: { videos_collected: number; videos_with_signals: number; snapshots_loaded: number }
+}> {
   const exclusions: Record<string, number> = {
     own_channel_videos: 0,
     duplicate_videos: 0,
     format_excluded: 0,
     period_excluded: 0,
     channel_size_excluded: 0,
+    views_below_min: 0,
+    views_above_max: 0,
+    subscribers_below_min: 0,
+    subscribers_above_max: 0,
+    not_outlier_videos: 0,
+    unconfident_baseline_videos: 0,
+    low_vsr_videos: 0,
+    low_multiplier_videos: 0,
   }
   const warnings: string[] = []
   const cutoff = options.periodDays ? Date.now() - options.periodDays * 86400000 : null
+  const now = new Date()
   const seen = new Set<string>()
-  const byChannel = new Map<string, EvaluatedCandidate[]>()
+  const preliminary: EvaluatedCandidate[] = []
+  let videosCollected = 0
+
   for (const channel of channels) {
     if (options.channelSize && options.channelSize !== 'all') {
       const sizeMatches =
-        options.channelSize === 'novo' && channel.channel_stage === 'novo' ||
-        options.channelSize === 'pequeno' && channel.channel_stage === 'pequeno' ||
-        options.channelSize === 'medio' && channel.channel_stage === 'medio' ||
-        options.channelSize === 'estabelecido' && channel.channel_stage === 'estabelecido' ||
-        options.channelSize === 'crescendo' && channel.growth_status === 'crescendo'
+        (options.channelSize === 'novo' && channel.channel_stage === 'novo') ||
+        (options.channelSize === 'pequeno' && channel.channel_stage === 'pequeno') ||
+        (options.channelSize === 'medio' && channel.channel_stage === 'medio') ||
+        (options.channelSize === 'estabelecido' && channel.channel_stage === 'estabelecido') ||
+        (options.channelSize === 'crescendo' && channel.growth_status === 'crescendo')
       if (!sizeMatches) {
         exclusions.channel_size_excluded += 1
         continue
       }
     }
-    const evaluated: EvaluatedCandidate[] = []
+    const subs = channel.subscriber_count
+    if (options.minSubscribers !== null && (subs === null || subs < options.minSubscribers)) {
+      exclusions.subscribers_below_min += 1
+      continue
+    }
+    if (options.maxSubscribers !== null && (subs === null || subs > options.maxSubscribers)) {
+      exclusions.subscribers_above_max += 1
+      continue
+    }
+    const channelCandidates: EvaluatedCandidate[] = []
     for (const raw of channel.uploads) {
       if (!raw.channel_id || options.ownIds.has(raw.channel_id)) {
         exclusions.own_channel_videos += 1
@@ -1010,50 +1053,132 @@ function selectCandidateVideos(channels: EnrichedChannel[], options: {
           continue
         }
       }
+      const views = raw.view_count
+      if (views === null || views < options.minViews) {
+        exclusions.views_below_min += 1
+        continue
+      }
+      if (options.maxViews !== null && views > options.maxViews) {
+        exclusions.views_above_max += 1
+        continue
+      }
       seen.add(raw.video_id)
-      const evaluatedVideo = buildBaseVideo(raw, channel)
+      videosCollected += 1
+      const evaluatedVideo = buildBaseVideo(raw, channel, [], options.minViews)
+      if (evaluatedVideo.outlier_status === 'dados_insuficientes') {
+        exclusions.not_outlier_videos += 1
+        continue
+      }
+      if (
+        options.requireConfidentBaseline &&
+        (evaluatedVideo.baseline_type === 'none' ||
+          evaluatedVideo.baseline_confidence === 'insuficiente')
+      ) {
+        exclusions.unconfident_baseline_videos += 1
+        continue
+      }
+      if (
+        options.minVsr !== null &&
+        (evaluatedVideo.views_per_subscriber === null ||
+          evaluatedVideo.views_per_subscriber < options.minVsr)
+      ) {
+        exclusions.low_vsr_videos += 1
+        continue
+      }
+      if (
+        options.minOutlierMultiplier !== null &&
+        ((evaluatedVideo.outlier_multiplier ?? null) === null ||
+          (evaluatedVideo.outlier_multiplier ?? 0) < options.minOutlierMultiplier)
+      ) {
+        exclusions.low_multiplier_videos += 1
+        continue
+      }
       evaluatedVideo.strengths = deterministicStrengths(evaluatedVideo)
       evaluatedVideo.attention_reason =
         evaluatedVideo.outlier_reasons[0] ??
-        (evaluatedVideo.performance_vs_channel_sample !== null
-          ? `${evaluatedVideo.performance_vs_channel_sample.toLocaleString('pt-BR')}× a mediana do próprio canal.`
+        (evaluatedVideo.outlier_status === 'oportunidade_promissoria'
+          ? 'Sinais fortes de interesse do público, mas baseline histórico ainda insuficiente.'
           : 'Métricas públicas coletadas para este vídeo.')
-      evaluated.push(evaluatedVideo)
+      channelCandidates.push(evaluatedVideo)
     }
-    evaluated.sort((a, b) => {
-      const perf = performanceRank(b.performance_level) - performanceRank(a.performance_level)
-      if (perf !== 0) return perf
-      return (b.views_per_day ?? -1) - (a.views_per_day ?? -1)
-    })
-    byChannel.set(channel.channel_id, evaluated)
+    channelCandidates.sort((a, b) => candidateSortScore(b) - candidateSortScore(a))
+    preliminary.push(...channelCandidates.slice(0, 6))
   }
-  // Diversidade por canal: até 4 vídeos por canal aprovado, priorizando desempenho e recência.
+
+  const preliminaryLimited = preliminary
+    .sort((a, b) => candidateSortScore(b) - candidateSortScore(a))
+    .slice(0, 80)
+  const snapshotsByVideo = new Map<string, SnapshotPoint[]>()
+  if (preliminaryLimited.length > 0) {
+    try {
+      const { data, error } = await options.client
+        .from('video_snapshots')
+        .select('youtube_video_id,views,likes,comments,channel_subscribers,captured_at')
+        .in('youtube_video_id', preliminaryLimited.map((video) => video.video_id))
+        .order('captured_at', { ascending: false })
+        .limit(1500)
+      if (error) {
+        warnings.push('Histórico de snapshots indisponível nesta execução; velocidade/aceleração não puderam ser calculadas.')
+      } else if (Array.isArray(data)) {
+        for (const row of data) {
+          if (!isRecord(row) || typeof row.youtube_video_id !== 'string') continue
+          const point: SnapshotPoint = {
+            captured_at: typeof row.captured_at === 'string' ? row.captured_at : new Date().toISOString(),
+            views: numberOrNull(row.views),
+            likes: numberOrNull(row.likes),
+            comments: numberOrNull(row.comments),
+            channel_subscribers: numberOrNull(row.channel_subscribers),
+          }
+          const list = snapshotsByVideo.get(row.youtube_video_id) ?? []
+          list.push(point)
+          snapshotsByVideo.set(row.youtube_video_id, list)
+        }
+      }
+    } catch (error) {
+      warnings.push(`Histórico de snapshots indisponível nesta execução: ${sanitizeErrorMessage(error)}`.slice(0, 200))
+    }
+  }
+
+  const evaluatedFinal = preliminaryLimited.map((preliminaryVideo) => {
+    const snapshots = snapshotsByVideo.get(preliminaryVideo.video_id) ?? []
+    const final = buildBaseVideo(preliminaryVideo._raw, preliminaryVideo._channel, snapshots, options.minViews)
+    final.strengths = deterministicStrengths(final)
+    final.attention_reason =
+      final.outlier_reasons[0] ??
+      (final.outlier_status === 'oportunidade_promissoria'
+        ? 'Sinais fortes de interesse do público, mas baseline histórico ainda insuficiente.'
+        : 'Métricas públicas coletadas para este vídeo.')
+    const performance = computeOpportunityScore({
+      editorial_relevance: final.outlier_status === 'outlier_confirmado' ? 'alta' : 'media',
+      metrics: final._metrics,
+    })
+    final.performance_score = performance.performance_score
+    final.opportunity_score = performance.opportunity_score
+    return final
+  })
+
+  const byChannel = new Map<string, EvaluatedCandidate[]>()
+  for (const video of evaluatedFinal) {
+    const list = byChannel.get(video.channel_id) ?? []
+    list.push(video)
+    byChannel.set(video.channel_id, list)
+  }
   const selected: EvaluatedCandidate[] = []
   for (const list of byChannel.values()) {
-    const topPerf = list.slice(0, 2)
-    const recent = [...list]
-      .sort((a, b) => {
-        const aTime = a.published_at ? new Date(a.published_at).getTime() : 0
-        const bTime = b.published_at ? new Date(b.published_at).getTime() : 0
-        return bTime - aTime
-      })
-      .slice(0, 2)
-    const channelSelection: EvaluatedCandidate[] = []
-    const ids = new Set<string>()
-    for (const video of [...topPerf, ...recent, ...list]) {
-      if (ids.has(video.video_id)) continue
-      ids.add(video.video_id)
-      channelSelection.push(video)
-      if (channelSelection.length >= 4) break
-    }
-    selected.push(...channelSelection)
+    list.sort((a, b) => candidateSortScore(b) - candidateSortScore(a))
+    selected.push(...list.slice(0, 4))
   }
-  selected.sort((a, b) => {
-    const perf = performanceRank(b.performance_level) - performanceRank(a.performance_level)
-    if (perf !== 0) return perf
-    return (b.views_per_day ?? -1) - (a.views_per_day ?? -1)
-  })
-  return { candidates: selected.slice(0, 32), exclusions, warnings }
+  selected.sort((a, b) => candidateSortScore(b) - candidateSortScore(a))
+  return {
+    candidates: selected.slice(0, 30),
+    exclusions,
+    warnings,
+    stats: {
+      videos_collected: videosCollected,
+      videos_with_signals: preliminary.length,
+      snapshots_loaded: Array.from(snapshotsByVideo.values()).reduce((sum, list) => sum + list.length, 0),
+    },
+  }
 }
 
 async function assessVideosWithAI(input: {
@@ -1337,6 +1462,7 @@ export async function runRadarEngine(options: RadarEngineOptions): Promise<Radar
     channel_fetch_failed: 0,
     irrelevant_channels: 0,
     unassessed_channels: 0,
+    low_relevance_videos: 0,
     own_channel_videos: 0,
     duplicate_videos: 0,
     format_excluded: 0,
@@ -1485,11 +1611,23 @@ export async function runRadarEngine(options: RadarEngineOptions): Promise<Radar
     }
   }
 
-  const candidateSelection = selectCandidateVideos(channelsApproved, {
+  const effectiveMinViews = Math.max(
+    OUTLIER_CRITERIA.min_views,
+    options.minViews ?? OUTLIER_CRITERIA.min_views,
+  )
+  const candidateSelection = await selectCandidateVideos(channelsApproved, {
+    client: options.client,
     ownIds,
     videoFormat: options.videoFormat,
     periodDays: options.periodDays,
     channelSize: null,
+    minViews: effectiveMinViews,
+    maxViews: options.maxViews,
+    minVsr: options.minVsr,
+    minOutlierMultiplier: options.minOutlierMultiplier,
+    requireConfidentBaseline: options.requireConfidentBaseline,
+    minSubscribers: options.minSubscribers,
+    maxSubscribers: options.maxSubscribers,
   })
   for (const [key, value] of Object.entries(candidateSelection.exclusions)) {
     exclusions[key] = (exclusions[key] ?? 0) + value
@@ -1547,9 +1685,22 @@ export async function runRadarEngine(options: RadarEngineOptions): Promise<Radar
         exclusions.irrelevant_videos += 1
         continue
       }
+      if (assessment.relevance === 'baixa') {
+        exclusions.low_relevance_videos += 1
+        continue
+      }
       const relevance = assessment.relevance
       const performance = normalizePerformanceLevel(candidate.performance_level)
-      const opportunity = computeOpportunity(relevance, performance)
+      const score = computeOpportunityScore({
+        editorial_relevance: relevance,
+        metrics: candidate._metrics,
+      })
+      const opportunity: RadarVideo['opportunity_indicator'] =
+        score.opportunity_score >= 65
+          ? 'alta'
+          : score.opportunity_score >= 40
+            ? 'media'
+            : 'baixa'
       const fallbackNiche =
         cleanText(options.profile?.main_niche, 160) ||
         cleanText(options.channelContext?.niche, 160) ||
@@ -1569,6 +1720,8 @@ export async function runRadarEngine(options: RadarEngineOptions): Promise<Radar
           assessment.strengths.length > 0 ? assessment.strengths : candidate.strengths,
         performance_level: performance,
         opportunity_indicator: opportunity,
+        opportunity_score: score.opportunity_score,
+        performance_score: score.performance_score,
         ai_interpretation: true,
       })
     }
@@ -1576,14 +1729,12 @@ export async function runRadarEngine(options: RadarEngineOptions): Promise<Radar
   }
 
   videos.sort((a, b) => {
-    const rel = relevanceRank(b.relevance) - relevanceRank(a.relevance)
-    if (rel !== 0) return rel
+    const scoreDiff = (b.opportunity_score ?? 0) - (a.opportunity_score ?? 0)
+    if (scoreDiff !== 0) return scoreDiff
     const perf = performanceRank(b.performance_level) - performanceRank(a.performance_level)
     if (perf !== 0) return perf
-    const opp = { alta: 3, media: 2, baixa: 1 } as const
-    if (a.opportunity_indicator !== b.opportunity_indicator) {
-      return opp[b.opportunity_indicator] - opp[a.opportunity_indicator]
-    }
+    const rel = relevanceRank(b.relevance) - relevanceRank(a.relevance)
+    if (rel !== 0) return rel
     return (b.views_per_day ?? -1) - (a.views_per_day ?? -1)
   })
 
@@ -1634,7 +1785,7 @@ export async function runRadarEngine(options: RadarEngineOptions): Promise<Radar
   }))
 
   const publicVideos: RadarVideo[] = videos.map((video) => {
-    const { _channel, _baseline_source, ...rest } = video
+    const { _channel, _baseline_source, _metrics, _raw, ...rest } = video
     return {
       ...rest,
       data_origin: cachedVideoIds.has(video.video_id) ? 'cache' : 'youtube_data_api_v3',
@@ -1646,41 +1797,45 @@ export async function runRadarEngine(options: RadarEngineOptions): Promise<Radar
     }
   })
 
-  // Motor de oportunidades: recomenda ideias de vídeos com base nos resultados reais da pesquisa.
-  let recommendationResult
-  try {
-    recommendationResult = await generateOpportunityRecommendations({
-      client: options.client,
-      channelId: options.channelId,
-      profile: options.profile,
-      channelContext: options.channelContext,
-      channels: channelsOutput,
-      videos: publicVideos,
-      analysis,
-    })
-  } catch (error) {
-    recommendationResult = {
-      recommendations: [] as RadarRecommendation[],
-      status: 'failed' as RecommendationStatus,
-      note: `Não foi possível gerar recomendações agora (${sanitizeErrorMessage(error).slice(0, 140)}). Os resultados da pesquisa foram preservados.`,
-      history_used: 0,
-      model: null,
-      generated_at: null,
-    }
-  }
-  if (recommendationResult.status === 'failed' && recommendationResult.note) {
-    warnings.push(recommendationResult.note)
+  const trends = computeKeywordTrends(
+    videos.map((video) => ({
+      video_id: video.video_id,
+      title: video.title,
+      channel_id: video.channel_id,
+      published_at: video.published_at,
+      outlier: video.outlier_status === 'outlier_confirmado',
+      outlier_multiplier: video.outlier_multiplier ?? null,
+      views: video.view_count,
+    })),
+    { limit: 15 },
+  )
+
+  const funnelSteps = [
+    { step: 'channels_discovered', label: 'Canais descobertos', remaining: candidateChannelIds.length, excluded: 0 },
+    { step: 'channels_enriched', label: 'Canais com dados públicos', remaining: enrichedChannels.length, excluded: exclusions.insufficient_data_channels + exclusions.channel_fetch_failed },
+    { step: 'channels_approved', label: 'Canais aprovados editorialmente', remaining: channelsApproved.length, excluded: exclusions.irrelevant_channels + exclusions.unassessed_channels + exclusions.own_channels },
+    { step: 'videos_collected', label: 'Vídeos coletados', remaining: candidateSelection.stats.videos_collected, excluded: 0 },
+    { step: 'videos_format_period', label: 'Após filtro de formato/período', remaining: Math.max(0, candidateSelection.stats.videos_collected - exclusions.format_excluded - exclusions.period_excluded), excluded: exclusions.format_excluded + exclusions.period_excluded },
+    { step: 'videos_views', label: 'Após filtro de visualizações/inscritos', remaining: Math.max(0, candidateSelection.stats.videos_collected - exclusions.format_excluded - exclusions.period_excluded - exclusions.views_below_min - exclusions.views_above_max - exclusions.subscribers_below_min - exclusions.subscribers_above_max), excluded: exclusions.views_below_min + exclusions.views_above_max + exclusions.subscribers_below_min + exclusions.subscribers_above_max },
+    { step: 'videos_with_signals', label: 'Vídeos com sinais de outlier/promissores', remaining: candidateSelection.stats.videos_with_signals, excluded: exclusions.not_outlier_videos + exclusions.unconfident_baseline_videos + exclusions.low_vsr_videos + exclusions.low_multiplier_videos },
+    { step: 'videos_relevance', label: 'Após relevância editorial alta/média', remaining: videos.length + exclusions.unassessed_videos, excluded: exclusions.irrelevant_videos + exclusions.low_relevance_videos + exclusions.unassessed_videos },
+    { step: 'opportunities_final', label: 'Oportunidades finais', remaining: videos.length, excluded: 0 },
+  ]
+
+  // O Radar tem foco exclusivo em vídeos fora da curva; ideias são geradas no Laboratório a partir da referência.
+  const recommendationResult = {
+    recommendations: [] as RadarRecommendation[],
+    status: 'not_generated' as RecommendationStatus,
+    note: null as string | null,
+    history_used: 0,
+    model: null as string | null,
+    generated_at: null as string | null,
   }
 
   return {
     channels: channelsOutput,
     videos: publicVideos,
-    outliers: publicVideos.filter(
-      (video) =>
-        video.outlier ||
-        video.performance_level === 'excepcional' ||
-        video.performance_level === 'acima_do_habitual',
-    ),
+    outliers: publicVideos.filter((video) => video.outlier === true),
     analysis,
     criteria: OUTLIER_CRITERIA,
     queries_used: discovery.queriesUsed.length > 0 ? discovery.queriesUsed : plan.all_queries,
@@ -1704,6 +1859,13 @@ export async function runRadarEngine(options: RadarEngineOptions): Promise<Radar
       video_format: options.videoFormat,
       period_days: options.periodDays,
       channel_size: options.channelSize,
+      min_views: effectiveMinViews,
+      max_views: options.maxViews,
+      min_vsr: options.minVsr,
+      min_outlier_multiplier: options.minOutlierMultiplier,
+      require_confident_baseline: options.requireConfidentBaseline,
+      min_subscribers: options.minSubscribers,
+      max_subscribers: options.maxSubscribers,
       query_override: options.overrideQuery || null,
       query_plan: plan,
     },
@@ -1713,6 +1875,11 @@ export async function runRadarEngine(options: RadarEngineOptions): Promise<Radar
     recommendation_generated_at: recommendationResult.generated_at,
     recommendation_history_used: recommendationResult.history_used,
     recommendation_model: recommendationResult.model,
+    funnel: {
+      steps: funnelSteps,
+      exclusions,
+    },
+    trends,
     model,
     usage,
   }

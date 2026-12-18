@@ -83,6 +83,24 @@ export type RadarVideo = {
   relevance_reason?: string
   editorial_fit?: string
   reference_type?: RadarChannelClassification
+  outlier_status?: 'outlier_confirmado' | 'oportunidade_promissoria' | 'dados_insuficientes'
+  outlier_band?: string
+  outlier_multiplier?: number | null
+  baseline_median_views?: number | null
+  baseline_sample_size?: number
+  baseline_confidence?: 'alta' | 'media' | 'insuficiente'
+  baseline_type?: 'rolling' | 'period' | 'none'
+  outlier_age_adjusted?: number | null
+  maturity_index?: number | null
+  projected_30d_views?: number | null
+  vph_24h?: number | null
+  vph_48h?: number | null
+  views_gained_24h?: number | null
+  acceleration?: number | null
+  snapshots_count?: number
+  last_snapshot_at?: string | null
+  opportunity_score?: number
+  performance_score?: number
   performance_level?:
     | 'excepcional'
     | 'acima_do_habitual'

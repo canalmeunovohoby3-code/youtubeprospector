@@ -85,7 +85,7 @@ export type RadarRecommendation = {
   }
 }
 
-export type RecommendationStatus = 'ok' | 'insufficient_data' | 'failed'
+export type RecommendationStatus = 'ok' | 'insufficient_data' | 'failed' | 'not_generated'
 
 export type RecommendationResult = {
   recommendations: RadarRecommendation[]
