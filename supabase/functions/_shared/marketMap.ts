@@ -928,7 +928,9 @@ export async function discoverCandidates(input: {
     }
   }
 
-  const candidateIds = Array.from(channelIds).slice(0, 60)
+  const candidateIds = Array.from(channelIds)
+    .filter((id): id is string => typeof id === 'string' && /^UC[\w-]{10,}$/.test(id))
+    .slice(0, 60)
   if (candidateIds.length === 0) {
     return {
       candidates: [],
@@ -944,11 +946,23 @@ export async function discoverCandidates(input: {
     }
   }
 
-  const channelsResponse = await youtubeApi<YouTubeChannelResponse>('channels', {
-    part: 'snippet,statistics,contentDetails',
-    id: candidateIds.join(','),
-    maxResults: String(candidateIds.length),
-  })
+  // A YouTube Data API aceita no máximo 50 IDs por filtro id em channels.list.
+  const channelItems: NonNullable<YouTubeChannelResponse['items']> = []
+  for (let start = 0; start < candidateIds.length; start += 50) {
+    const batch = candidateIds.slice(start, start + 50)
+    try {
+      const response = await youtubeApi<YouTubeChannelResponse>('channels', {
+        part: 'snippet,statistics,contentDetails',
+        id: batch.join(','),
+        maxResults: String(batch.length),
+      })
+      channelItems.push(...(response.items ?? []))
+    } catch (error) {
+      warnings.push(
+        `Não foi possível carregar dados de parte dos canais candidatos: ${error instanceof Error ? error.message : 'erro'}`.slice(0, 260),
+      )
+    }
+  }
   const terms = [
     input.segment.main_segment,
     ...input.segment.subsegments,
@@ -960,8 +974,8 @@ export async function discoverCandidates(input: {
     .split(/[^\p{L}\p{N}]+/u)
     .filter((word) => word.length >= 4)
 
-  const candidates: CandidateChannel[] = (channelsResponse.items ?? [])
-    .filter((item) => item.id !== input.selectedYoutubeId)
+  const candidates: CandidateChannel[] = channelItems
+    .filter((item) => item.id !== input.selectedYoutubeId && /^UC[\w-]{10,}$/.test(item.id))
     .map((item) => {
       const snippet = item.snippet ?? {}
       const hidden = Boolean(item.statistics?.hiddenSubscriberCount)

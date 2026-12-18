@@ -219,7 +219,7 @@ async function resolveHandle(handle: string): Promise<ResolvedChannelReference> 
   const normalized = normalizeHandle(handle)
   if (!normalized) throw new HttpError('Handle do YouTube inválido.', 400)
   const response = await youtubeApi<ChannelLookupResponse>('channels', {
-    part: 'id,snippet',
+    part: 'snippet',
     forHandle: normalized,
   })
   const resolved = response.items?.[0] ? mapLookupItem(response.items[0]) : null
@@ -245,7 +245,7 @@ async function resolveHandle(handle: string): Promise<ResolvedChannelReference> 
 
 async function resolveChannelIdReference(channelId: string): Promise<ResolvedChannelReference> {
   const response = await youtubeApi<ChannelLookupResponse>('channels', {
-    part: 'id,snippet',
+    part: 'snippet',
     id: channelId,
   })
   const resolved = response.items?.[0] ? mapLookupItem(response.items[0]) : null
