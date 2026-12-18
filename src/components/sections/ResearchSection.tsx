@@ -455,7 +455,7 @@ export function ResearchSection() {
                 <option value="crescendo">Em crescimento</option>
               </Select>
             </Field>
-            <Field label="Visualizações mínimas" htmlFor="radar-min-views" hint="mínimo aplicado: 5.000">
+            <Field label="Visualizações mínimas" htmlFor="radar-min-views">
               <Input
                 id="radar-min-views"
                 type="number"
@@ -467,7 +467,7 @@ export function ResearchSection() {
                 disabled={previewMode || running}
               />
             </Field>
-            <Field label="Visualizações máximas" htmlFor="radar-max-views" hint="opcional">
+            <Field label="Visualizações máximas (opcional)" htmlFor="radar-max-views">
               <Input
                 id="radar-max-views"
                 type="number"
@@ -546,7 +546,7 @@ export function ResearchSection() {
           </details>
           <p className="text-[11px] leading-relaxed text-faint">
             O Radar retorna somente vídeos fora da curva no próprio canal (ou oportunidades promissórias
-            sem baseline suficiente), acima do mínimo de visualizações e dentro do perfil editorial.
+            sem baseline suficiente), acima do mínimo aplicado de 5.000 visualizações e dentro do perfil editorial.
             Selecione um vídeo para enviá-lo ao Laboratório de Ideias.
           </p>
 
