@@ -18,6 +18,7 @@ import { Alert } from '@/components/ui/Alert'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
+import { ClearModuleButton } from '@/components/ui/ClearModuleButton'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { Field, Input, Select, Textarea } from '@/components/ui/Field'
 import { ConfirmDialog, Modal } from '@/components/ui/Modal'
@@ -30,7 +31,7 @@ import { formatDate, getErrorMessage } from '@/lib/utils'
 import { generatePublication, generateScript } from '@/services/integrations/contentStudio'
 import { listChannelsLite, type ChannelLite } from '@/services/supabase/channels'
 import { listIdeas } from '@/services/supabase/ideas'
-import { deleteProject, listProjects, updateScript } from '@/services/supabase/projects'
+import { clearProjects, deleteProject, listProjects, updateScript } from '@/services/supabase/projects'
 import { listScripts, type ScriptWithProject } from '@/services/supabase/scripts'
 import type { IdeaWithChannel, ProjectWithChannel, VideoProject } from '@/types/domain'
 
@@ -187,6 +188,21 @@ export function ScriptsSection() {
           </span>
         </div>
         <div className="flex items-center gap-2">
+          <ClearModuleButton
+            label="Limpar projetos e roteiros"
+            dialogTitle="Limpar projetos e roteiros?"
+            dialogDescription="Todos os projetos de vídeo serão apagados permanentemente, junto com seus roteiros, versões, cenas, publicações e storyboards vinculados. Ideias do Laboratório, pesquisas e canais são preservados. Esta ação não pode ser desfeita."
+            confirmLabel="Apagar projetos e roteiros"
+            disabled={previewMode || loading || projects.length === 0}
+            disabledTitle={previewMode ? 'Disponível com sessão autenticada' : 'Nenhum projeto para limpar'}
+            successTitle="Projetos e roteiros removidos"
+            onClear={async () => {
+              await clearProjects()
+              setSelectedScriptId(null)
+              setGenerateProject(null)
+              reload()
+            }}
+          />
           <Button
             variant="secondary"
             size="icon"

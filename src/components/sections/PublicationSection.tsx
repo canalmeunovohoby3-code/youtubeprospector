@@ -14,6 +14,7 @@ import { Alert } from '@/components/ui/Alert'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card'
+import { ClearModuleButton } from '@/components/ui/ClearModuleButton'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { Field, Input, Select, Textarea } from '@/components/ui/Field'
 import { LoadingState } from '@/components/ui/Spinner'
@@ -22,7 +23,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { useQuery } from '@/hooks/useQuery'
 import { formatDate, getErrorMessage } from '@/lib/utils'
 import { generatePublication } from '@/services/integrations/contentStudio'
-import { updateScript } from '@/services/supabase/projects'
+import { clearProjects, updateScript } from '@/services/supabase/projects'
 import { listScripts, type ScriptWithProject } from '@/services/supabase/scripts'
 import type { Json } from '@/types/database'
 
@@ -329,16 +330,32 @@ export function PublicationSection() {
                   de {scripts.length} roteiro(s) já possuem pacote gerado.
                 </CardDescription>
               </div>
-              <Button
-                variant="secondary"
-                size="icon"
-                onClick={reload}
-                loading={loading}
-                aria-label="Atualizar roteiros"
-                title="Atualizar"
-              >
-                {!loading ? <RefreshCw className="h-4 w-4" aria-hidden /> : null}
-              </Button>
+              <div className="flex items-center gap-2">
+                <ClearModuleButton
+                  label="Limpar produção"
+                  dialogTitle="Limpar projetos e roteiros da produção?"
+                  dialogDescription="Todos os projetos de vídeo serão apagados permanentemente, junto com roteiros, cenas, publicações e storyboards vinculados. Ideias do Laboratório, pesquisas e canais são preservados. Esta ação não pode ser desfeita."
+                  confirmLabel="Apagar produção"
+                  disabled={previewMode || loading || scripts.length === 0}
+                  disabledTitle={previewMode ? 'Disponível com sessão autenticada' : 'Nenhum roteiro para limpar'}
+                  successTitle="Produção limpa"
+                  onClear={async () => {
+                    await clearProjects()
+                    setSelectedId(null)
+                    reload()
+                  }}
+                />
+                <Button
+                  variant="secondary"
+                  size="icon"
+                  onClick={reload}
+                  loading={loading}
+                  aria-label="Atualizar roteiros"
+                  title="Atualizar"
+                >
+                  {!loading ? <RefreshCw className="h-4 w-4" aria-hidden /> : null}
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
               <Field label="Projeto / roteiro / canal" htmlFor="publication-script">

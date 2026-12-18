@@ -126,3 +126,15 @@ export async function deleteIdea(id: string): Promise<void> {
     entity_id: id,
   })
 }
+
+export async function clearIdeas(): Promise<void> {
+  const client = requireSupabase()
+  const userId = await requireUserId()
+  const { error } = await client.from('content_ideas').delete().eq('user_id', userId)
+  if (error) throw error
+  await recordOperation({
+    action: 'idea.cleared',
+    entity_type: 'content_idea',
+    detail: { scope: 'user_all' },
+  })
+}

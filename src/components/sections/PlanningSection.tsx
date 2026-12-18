@@ -15,6 +15,7 @@ import { Alert } from '@/components/ui/Alert'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
+import { ClearModuleButton } from '@/components/ui/ClearModuleButton'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { Select } from '@/components/ui/Field'
 import { ConfirmDialog } from '@/components/ui/Modal'
@@ -26,6 +27,7 @@ import { useQuery } from '@/hooks/useQuery'
 import { projectFormatMeta, projectStatusMeta } from '@/lib/labels'
 import { cn, formatDateInput, formatDateTime, getErrorMessage } from '@/lib/utils'
 import {
+  clearProjects,
   deleteProject,
   listProjects,
   projectToInput,
@@ -216,6 +218,20 @@ export function PlanningSection() {
               </option>
             ))}
           </Select>
+          <ClearModuleButton
+            label="Limpar planejamento"
+            dialogTitle="Limpar projetos do planejamento?"
+            dialogDescription="Todos os projetos de vídeo serão apagados permanentemente, junto com roteiros, cenas, publicações e storyboards vinculados. Ideias do Laboratório, pesquisas e canais são preservados. Esta ação não pode ser desfeita."
+            confirmLabel="Apagar projetos"
+            disabled={previewMode || loading || projects.length === 0}
+            disabledTitle={previewMode ? 'Disponível com sessão autenticada' : 'Nenhum projeto para limpar'}
+            successTitle="Projetos removidos"
+            onClear={async () => {
+              await clearProjects()
+              setDeleteTarget(null)
+              reload()
+            }}
+          />
           <Button variant="secondary" size="icon" onClick={reload} loading={loading} aria-label="Atualizar planejamento" title="Atualizar">
             {!loading ? <RefreshCw className="h-4 w-4" aria-hidden /> : null}
           </Button>

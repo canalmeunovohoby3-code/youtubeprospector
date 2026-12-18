@@ -7,6 +7,7 @@ import { Alert } from '@/components/ui/Alert'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
+import { ClearModuleButton } from '@/components/ui/ClearModuleButton'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { Field, Input, Select } from '@/components/ui/Field'
 import { LoadingState, Spinner } from '@/components/ui/Spinner'
@@ -17,7 +18,7 @@ import { researchKindMeta, researchStatusMeta } from '@/lib/labels'
 import { cn, formatDateTime, getErrorMessage } from '@/lib/utils'
 import { mapChannelMarket, runMarketRadar } from '@/services/integrations/marketRadar'
 import { listChannelsLite, type ChannelLite } from '@/services/supabase/channels'
-import { listResearchRuns } from '@/services/supabase/research'
+import { clearResearchRuns, listResearchRuns } from '@/services/supabase/research'
 import type { ResearchRun } from '@/types/domain'
 import type { RadarKind } from '@/types/radar'
 
@@ -447,16 +448,33 @@ export function ResearchSection() {
             </button>
           ))}
         </div>
-        <Button
-          variant="secondary"
-          size="icon"
-          onClick={reload}
-          loading={loading}
-          aria-label="Atualizar pesquisas"
-          title="Atualizar pesquisas"
-        >
-          {!loading ? <RefreshCw className="h-4 w-4" aria-hidden /> : null}
-        </Button>
+        <div className="flex items-center gap-2">
+          <ClearModuleButton
+            label="Limpar pesquisas"
+            dialogTitle="Limpar histórico de pesquisas?"
+            dialogDescription="Todos os mapas de mercado, radares, resultados, recomendações e histórico de pesquisas serão apagados permanentemente. Ideias já criadas são preservadas (sem vínculo com a pesquisa). Esta ação não pode ser desfeita."
+            confirmLabel="Apagar pesquisas"
+            disabled={previewMode || loading || runs.length === 0}
+            disabledTitle={previewMode ? 'Disponível com sessão autenticada' : 'Nenhuma pesquisa para limpar'}
+            successTitle="Histórico de pesquisas limpo"
+            onClear={async () => {
+              await clearResearchRuns()
+              setSelectedId(null)
+              setFilter('all')
+              reload()
+            }}
+          />
+          <Button
+            variant="secondary"
+            size="icon"
+            onClick={reload}
+            loading={loading}
+            aria-label="Atualizar pesquisas"
+            title="Atualizar pesquisas"
+          >
+            {!loading ? <RefreshCw className="h-4 w-4" aria-hidden /> : null}
+          </Button>
+        </div>
       </div>
 
       {error ? (

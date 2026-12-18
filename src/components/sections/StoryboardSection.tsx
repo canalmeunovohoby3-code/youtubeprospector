@@ -18,6 +18,7 @@ import { Alert } from '@/components/ui/Alert'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card'
+import { ClearModuleButton } from '@/components/ui/ClearModuleButton'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { Field, Input, Select, Textarea } from '@/components/ui/Field'
 import { ConfirmDialog } from '@/components/ui/Modal'
@@ -34,6 +35,7 @@ import {
   updateScene,
   type SceneWithContext,
 } from '@/services/supabase/scenes'
+import { clearProjects } from '@/services/supabase/projects'
 import { listScripts, type ScriptWithProject } from '@/services/supabase/scripts'
 
 type StoryboardData = {
@@ -230,16 +232,32 @@ export function StoryboardSection() {
                   narração e recebe seu prompt visual correspondente.
                 </CardDescription>
               </div>
-              <Button
-                variant="secondary"
-                size="icon"
-                onClick={reload}
-                loading={loading}
-                aria-label="Atualizar storyboards"
-                title="Atualizar"
-              >
-                {!loading ? <RefreshCw className="h-4 w-4" aria-hidden /> : null}
-              </Button>
+              <div className="flex items-center gap-2">
+                <ClearModuleButton
+                  label="Limpar storyboards"
+                  dialogTitle="Limpar projetos, roteiros e storyboards?"
+                  dialogDescription="Todos os projetos de vídeo serão apagados permanentemente, junto com roteiros, cenas, publicações e storyboards vinculados. Ideias do Laboratório, pesquisas e canais são preservados. Esta ação não pode ser desfeita."
+                  confirmLabel="Apagar storyboards"
+                  disabled={previewMode || loading || scripts.length === 0}
+                  disabledTitle={previewMode ? 'Disponível com sessão autenticada' : 'Nenhum storyboard para limpar'}
+                  successTitle="Storyboards removidos"
+                  onClear={async () => {
+                    await clearProjects()
+                    setSelectedScriptId(null)
+                    reload()
+                  }}
+                />
+                <Button
+                  variant="secondary"
+                  size="icon"
+                  onClick={reload}
+                  loading={loading}
+                  aria-label="Atualizar storyboards"
+                  title="Atualizar"
+                >
+                  {!loading ? <RefreshCw className="h-4 w-4" aria-hidden /> : null}
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="grid gap-3 lg:grid-cols-[1fr_auto] lg:items-end">
               <Field label="Roteiro" htmlFor="storyboard-script">

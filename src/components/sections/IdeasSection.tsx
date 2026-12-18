@@ -7,6 +7,7 @@ import { Alert } from '@/components/ui/Alert'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
+import { ClearModuleButton } from '@/components/ui/ClearModuleButton'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { Field, Input, Select } from '@/components/ui/Field'
 import { ConfirmDialog, Modal } from '@/components/ui/Modal'
@@ -18,7 +19,7 @@ import { ideaSourceLabel, ideaStatusMeta } from '@/lib/labels'
 import { cn, formatDate, getErrorMessage } from '@/lib/utils'
 import { analyzeIdea, generateIdeas } from '@/services/integrations/ideaLab'
 import { listChannelsLite, type ChannelLite } from '@/services/supabase/channels'
-import { deleteIdea, listIdeas, updateIdea, updateIdeaStatus } from '@/services/supabase/ideas'
+import { clearIdeas, deleteIdea, listIdeas, updateIdea, updateIdeaStatus } from '@/services/supabase/ideas'
 import { createProject, listProjects } from '@/services/supabase/projects'
 import type { ContentIdea, IdeaWithChannel } from '@/types/domain'
 import { parseIdeaAnalysis } from '@/types/ideas'
@@ -308,6 +309,20 @@ export function IdeasSection() {
           ))}
         </div>
         <div className="flex items-center gap-2">
+          <ClearModuleButton
+            label="Limpar ideias"
+            dialogTitle="Limpar Laboratório de Ideias?"
+            dialogDescription="Todas as ideias do Laboratório serão apagadas permanentemente, incluindo referências e análises salvas. Projetos, roteiros e pesquisas existentes são preservados. Esta ação não pode ser desfeita."
+            confirmLabel="Apagar ideias"
+            disabled={previewMode || loading || ideas.length === 0}
+            disabledTitle={previewMode ? 'Disponível com sessão autenticada' : 'Nenhuma ideia para limpar'}
+            successTitle="Ideias removidas"
+            onClear={async () => {
+              await clearIdeas()
+              setFilter('all')
+              reload()
+            }}
+          />
           <Button
             variant="secondary"
             size="icon"

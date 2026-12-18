@@ -113,6 +113,18 @@ export async function deleteProject(id: string): Promise<void> {
   })
 }
 
+export async function clearProjects(): Promise<void> {
+  const client = requireSupabase()
+  const userId = await requireUserId()
+  const { error } = await client.from('video_projects').delete().eq('user_id', userId)
+  if (error) throw error
+  await recordOperation({
+    action: 'project.cleared',
+    entity_type: 'video_project',
+    detail: { scope: 'user_all', cascade: 'scripts_and_scenes' },
+  })
+}
+
 export function projectToInput(project: ProjectWithChannel): ProjectInput {
   return {
     title: project.title,
